@@ -1,0 +1,321 @@
+"""資料表定義，對應 spec「資料庫結構」一節。
+
+只新增、不修改的表（impacts、factor_exposures）與只能補 valid_to 的 relations，
+由 migration 裡的資料庫觸發器強制，不只靠程式自律。
+"""
+
+import datetime as dt
+from datetime import date, datetime
+
+from sqlalchemy import (
+    BigInteger,
+    CheckConstraint,
+    Date,
+    DateTime,
+    Double,
+    ForeignKey,
+    Identity,
+    Index,
+    MetaData,
+    SmallInteger,
+    Text,
+    UniqueConstraint,
+    func,
+)
+from sqlalchemy.dialects.postgresql import ARRAY
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+
+NAMING_CONVENTION = {
+    "ix": "ix_%(column_0_label)s",
+    "uq": "uq_%(table_name)s_%(column_0_name)s",
+    "ck": "ck_%(table_name)s_%(constraint_name)s",
+    "fk": "fk_%(table_name)s_%(column_0_name)s_%(referred_table_name)s",
+    "pk": "pk_%(table_name)s",
+}
+
+EVENT_TYPES = ("EARN", "ORDER", "CAPEX", "TRADE", "GEO", "MACRO", "COMM", "REG", "SUPPLY")
+ENTITY_TYPES = ("company", "theme", "country", "agency", "factor")
+RELATION_TYPES = ("self", "supplier", "customer", "competitor", "price_peer", "theme", "industry")
+ASSET_TYPES = ("tw_stock", "index", "fx", "rate", "commodity", "adr", "future")
+SURPRISE_SOURCES = ("consensus", "market_implied", "guidance", "llm")
+CREDIBILITY = ("A", "B", "C")
+CONFIDENCE = ("high", "medium", "low")
+EXPOSURE_MODELS = ("factor", "baseline")
+CALENDAR_KINDS = ("data", "central_bank", "earnings")
+SCENARIOS = ("above", "below")
+VERDICTS = ("agree", "disagree")
+INGEST_MODES = ("live", "backfill")
+
+
+def _in(column: str, values: tuple[str, ...], name: str) -> CheckConstraint:
+    quoted = ", ".join(f"'{v}'" for v in values)
+    return CheckConstraint(f"{column} IN ({quoted})", name=name)
+
+
+def _direction(column: str = "direction") -> CheckConstraint:
+    return CheckConstraint(f"{column} IN (-1, 1)", name=f"{column}_sign")
+
+
+class Base(DeclarativeBase):
+    metadata = MetaData(naming_convention=NAMING_CONVENTION)
+
+
+def _created_at() -> Mapped[datetime]:
+    return mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+
+
+# ---------- 新聞與事件 ----------
+
+
+class Article(Base):
+    """每則原始新聞。first_seen_at 是系統首次看到的時間；回補資料用 GDELT 收錄時間。"""
+
+    __tablename__ = "articles"
+    __table_args__ = (_in("ingest_mode", INGEST_MODES, "ingest_mode"),)
+
+    id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
+    source: Mapped[str] = mapped_column(Text)
+    url: Mapped[str] = mapped_column(Text, unique=True)
+    title: Mapped[str] = mapped_column(Text)
+    published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    first_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+    lang: Mapped[str | None] = mapped_column(Text)
+    body_hash: Mapped[str | None] = mapped_column(Text, index=True)
+    ingest_mode: Mapped[str] = mapped_column(Text, server_default="live")
+
+
+class CalendarEvent(Base):
+    """經濟行事曆。indicator 例：US_CPI、FOMC、EARN:NVDA。"""
+
+    __tablename__ = "calendar_events"
+    __table_args__ = (
+        _in("kind", CALENDAR_KINDS, "kind"),
+        UniqueConstraint("indicator", "scheduled_at", name="uq_calendar_events_indicator_time"),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
+    scheduled_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+    kind: Mapped[str] = mapped_column(Text)
+    entity_id: Mapped[str | None] = mapped_column(ForeignKey("entities.id"))
+    indicator: Mapped[str] = mapped_column(Text)
+    consensus: Mapped[float | None] = mapped_column(Double)
+    consensus_source: Mapped[str | None] = mapped_column(Text)
+    previous: Mapped[float | None] = mapped_column(Double)
+    actual: Mapped[float | None] = mapped_column(Double)
+    actual_source: Mapped[str | None] = mapped_column(Text)
+    released_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class Event(Base):
+    """聚類後的事件，一個事件對多則新聞。"""
+
+    __tablename__ = "events"
+    __table_args__ = (
+        _in("event_type", EVENT_TYPES, "event_type"),
+        _in("surprise_source", SURPRISE_SOURCES, "surprise_source"),
+        _in("credibility", CREDIBILITY, "credibility"),
+        CheckConstraint("surprise BETWEEN -2 AND 2", name="surprise_range"),
+        CheckConstraint("novelty BETWEEN 0 AND 1", name="novelty_range"),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
+    event_type: Mapped[str] = mapped_column(Text)
+    summary_zh: Mapped[str] = mapped_column(Text)
+    surprise: Mapped[float] = mapped_column(Double)
+    surprise_source: Mapped[str] = mapped_column(Text)
+    novelty: Mapped[float] = mapped_column(Double)
+    credibility: Mapped[str] = mapped_column(Text)
+    first_article_id: Mapped[int] = mapped_column(ForeignKey("articles.id"))
+    calendar_event_id: Mapped[int | None] = mapped_column(ForeignKey("calendar_events.id"))
+    created_at: Mapped[datetime] = _created_at()
+
+
+class EventArticle(Base):
+    __tablename__ = "event_articles"
+
+    event_id: Mapped[int] = mapped_column(ForeignKey("events.id"), primary_key=True)
+    article_id: Mapped[int] = mapped_column(ForeignKey("articles.id"), primary_key=True)
+
+
+class EventFactor(Base):
+    """事件影響的因子，每個事件最多 2 個（上限由應用層檢查）。"""
+
+    __tablename__ = "event_factors"
+    __table_args__ = (_direction(),)
+
+    event_id: Mapped[int] = mapped_column(ForeignKey("events.id"), primary_key=True)
+    factor_id: Mapped[str] = mapped_column(ForeignKey("entities.id"), primary_key=True)
+    direction: Mapped[int] = mapped_column(SmallInteger)
+
+
+# ---------- 實體與知識圖譜 ----------
+
+
+class Entity(Base):
+    """實體字典。id 是人看得懂的穩定代碼（例：NVDA、ai_server、US_RATE），LLM 輸出直接引用。"""
+
+    __tablename__ = "entities"
+    __table_args__ = (_in("type", ENTITY_TYPES, "type"),)
+
+    id: Mapped[str] = mapped_column(Text, primary_key=True)
+    type: Mapped[str] = mapped_column(Text)
+    name: Mapped[str] = mapped_column(Text)
+    aliases: Mapped[list[str]] = mapped_column(ARRAY(Text), server_default="{}")
+    us_ticker: Mapped[str | None] = mapped_column(Text)
+    tw_code: Mapped[str | None] = mapped_column(Text, unique=True)
+
+
+class Relation(Base):
+    """知識圖譜的邊。修改時不覆蓋：舊邊填 valid_to，另新增一筆。"""
+
+    __tablename__ = "relations"
+    __table_args__ = (
+        _in("relation_type", RELATION_TYPES, "relation_type"),
+        _direction(),
+        CheckConstraint("exposure IS NULL OR exposure BETWEEN 0 AND 1", name="exposure_range"),
+        CheckConstraint("valid_to IS NULL OR valid_to >= valid_from", name="valid_period"),
+        Index("ix_relations_from_valid", "from_id", "valid_from", "valid_to"),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
+    from_id: Mapped[str] = mapped_column(ForeignKey("entities.id"))
+    to_id: Mapped[str] = mapped_column(ForeignKey("entities.id"))
+    relation_type: Mapped[str] = mapped_column(Text)
+    direction: Mapped[int] = mapped_column(SmallInteger)
+    weight: Mapped[float] = mapped_column(Double)
+    exposure: Mapped[float | None] = mapped_column(Double)
+    source_note: Mapped[str] = mapped_column(Text)
+    verified_at: Mapped[date] = mapped_column(Date)
+    valid_from: Mapped[date] = mapped_column(Date)
+    valid_to: Mapped[date | None] = mapped_column(Date)
+    created_at: Mapped[datetime] = _created_at()
+
+
+# ---------- 標的與行情 ----------
+
+
+class Asset(Base):
+    """所有標的與市場指標。id 例：tw:2330、idx:SOX、fx:USDTWD、adr:TSM。
+
+    因子的市場代理指標，entity_id 指向該因子（例：idx:SOX → SEMI）。
+    """
+
+    __tablename__ = "assets"
+    __table_args__ = (_in("asset_type", ASSET_TYPES, "asset_type"),)
+
+    id: Mapped[str] = mapped_column(Text, primary_key=True)
+    asset_type: Mapped[str] = mapped_column(Text)
+    code: Mapped[str] = mapped_column(Text)
+    name: Mapped[str] = mapped_column(Text)
+    entity_id: Mapped[str | None] = mapped_column(ForeignKey("entities.id"), index=True)
+    market: Mapped[str | None] = mapped_column(Text)
+    timezone: Mapped[str] = mapped_column(Text)
+
+
+class Price(Base):
+    """日線行情。資料量小（約 200 檔 × 數年），一般資料表即可，不用時序擴充。"""
+
+    __tablename__ = "prices"
+
+    asset_id: Mapped[str] = mapped_column(ForeignKey("assets.id"), primary_key=True)
+    date: Mapped[dt.date] = mapped_column(Date, primary_key=True)
+    open: Mapped[float | None] = mapped_column(Double)
+    high: Mapped[float | None] = mapped_column(Double)
+    low: Mapped[float | None] = mapped_column(Double)
+    close: Mapped[float] = mapped_column(Double)
+    volume: Mapped[float | None] = mapped_column(Double)
+    adj_close: Mapped[float | None] = mapped_column(Double)
+
+
+class FactorExposure(Base):
+    """資產對迴歸變數的敏感度。只新增不覆蓋，用 window_end 區分版本。
+
+    model = factor：regressor 是因子的代理指標（assets.entity_id 為該因子）。
+    model = baseline：「照抄隔夜」基準，regressor 是隔夜指標（ADR、費城半導體、那斯達克 100）。
+    """
+
+    __tablename__ = "factor_exposures"
+    __table_args__ = (
+        _in("model", EXPOSURE_MODELS, "model"),
+        UniqueConstraint(
+            "asset_id", "regressor_id", "model", "window_end", name="uq_factor_exposures_version"
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
+    asset_id: Mapped[str] = mapped_column(ForeignKey("assets.id"))
+    regressor_id: Mapped[str] = mapped_column(ForeignKey("assets.id"))
+    model: Mapped[str] = mapped_column(Text)
+    rho: Mapped[float] = mapped_column(Double)
+    beta: Mapped[float] = mapped_column(Double)
+    t_stat: Mapped[float] = mapped_column(Double)
+    n: Mapped[int] = mapped_column(SmallInteger)
+    lag_days: Mapped[int] = mapped_column(SmallInteger)
+    window_end: Mapped[date] = mapped_column(Date)
+    estimated_at: Mapped[datetime] = _created_at()
+
+
+class OvernightSnapshot(Base):
+    """每天 08:45（台北）抓的隔夜指標最新報價。"""
+
+    __tablename__ = "overnight_snapshots"
+
+    taken_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), primary_key=True)
+    asset_id: Mapped[str] = mapped_column(ForeignKey("assets.id"), primary_key=True)
+    last_price: Mapped[float] = mapped_column(Double)
+    last_trade_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    ref_close: Mapped[float | None] = mapped_column(Double)
+
+
+# ---------- 判斷與覆核 ----------
+
+
+class CalendarScenario(Base):
+    """公布前算好的劇本。"""
+
+    __tablename__ = "calendar_scenarios"
+    __table_args__ = (_in("scenario", SCENARIOS, "scenario"),)
+
+    id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
+    calendar_event_id: Mapped[int] = mapped_column(ForeignKey("calendar_events.id"), index=True)
+    scenario: Mapped[str] = mapped_column(Text)
+    asset_id: Mapped[str] = mapped_column(ForeignKey("assets.id"))
+    score: Mapped[float] = mapped_column(Double)
+    path_explain: Mapped[str] = mapped_column(Text)
+    computed_at: Mapped[datetime] = _created_at()
+
+
+class Impact(Base):
+    """系統對每個標的的判斷。寫入後不再修改（資料庫觸發器強制）。"""
+
+    __tablename__ = "impacts"
+    __table_args__ = (
+        _in("confidence", CONFIDENCE, "confidence"),
+        _direction(),
+        CheckConstraint("horizon IN (1, 3, 5)", name="horizon_days"),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
+    event_id: Mapped[int] = mapped_column(ForeignKey("events.id"), index=True)
+    asset_id: Mapped[str] = mapped_column(ForeignKey("assets.id"), index=True)
+    score: Mapped[float] = mapped_column(Double)
+    direction: Mapped[int] = mapped_column(SmallInteger)
+    confidence: Mapped[str] = mapped_column(Text)
+    horizon: Mapped[int] = mapped_column(SmallInteger)
+    path_explain: Mapped[str] = mapped_column(Text)
+    model_version: Mapped[str] = mapped_column(Text)
+    graph_as_of: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = _created_at()
+
+
+class Review(Base):
+    """使用者的人工覆核，日後調整權重的標註資料。"""
+
+    __tablename__ = "reviews"
+    __table_args__ = (_in("verdict", VERDICTS, "verdict"),)
+
+    id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
+    impact_id: Mapped[int] = mapped_column(ForeignKey("impacts.id"), index=True)
+    verdict: Mapped[str] = mapped_column(Text)
+    note: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = _created_at()
