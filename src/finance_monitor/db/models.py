@@ -50,6 +50,7 @@ CALENDAR_KINDS = ("data", "central_bank", "earnings")
 SCENARIOS = ("above", "below")
 VERDICTS = ("agree", "disagree")
 INGEST_MODES = ("live", "backfill")
+ADJUSTMENT_KINDS = ("ex_rights", "capital_reduction", "par_value_change")
 
 
 def _in(column: str, values: tuple[str, ...], name: str) -> CheckConstraint:
@@ -234,6 +235,27 @@ class Price(Base):
     close: Mapped[float] = mapped_column(Double)
     volume: Mapped[float | None] = mapped_column(Double)
     adj_close: Mapped[float | None] = mapped_column(Double)
+
+
+class PriceAdjustment(Base):
+    """除權息、減資、變更面額造成的價格基準變動，用來計算 prices.adj_close。
+
+    ex_date 當天起改用新的價格基準：ex_date 以前的收盤價乘上 ref_price / prev_close，
+    才能和之後的價格直接比較報酬。數值取交易所公告的參考價，不自己用股利推算。
+    """
+
+    __tablename__ = "price_adjustments"
+    __table_args__ = (
+        _in("kind", ADJUSTMENT_KINDS, "kind"),
+        CheckConstraint("prev_close > 0 AND ref_price > 0", name="positive_prices"),
+    )
+
+    asset_id: Mapped[str] = mapped_column(ForeignKey("assets.id"), primary_key=True)
+    ex_date: Mapped[dt.date] = mapped_column(Date, primary_key=True)
+    kind: Mapped[str] = mapped_column(Text, primary_key=True)
+    prev_close: Mapped[float] = mapped_column(Double)
+    ref_price: Mapped[float] = mapped_column(Double)
+    source: Mapped[str] = mapped_column(Text)
 
 
 class FactorExposure(Base):

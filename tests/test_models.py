@@ -14,6 +14,7 @@ SPEC_TABLES = {
     "relations",
     "assets",
     "prices",
+    "price_adjustments",
     "factor_exposures",
     "overnight_snapshots",
     "calendar_events",
