@@ -1,4 +1,4 @@
-# 國際新聞 → 台股個股影響分析：設計規格 v0.7
+# 國際新聞 → 台股個股影響分析：設計規格 v0.8
 
 Dec 1, 2026 · @Danny
 
@@ -75,9 +75,9 @@ Dec 1, 2026 · @Danny
 
 | 用途 | 來源 | 費用 | 備註 |
 | --- | --- | --- | --- |
-| 國際新聞 | [GDELT DOC 2.0 API](https://blog.gdeltproject.org/gdelt-doc-2-0-api-debuts/) | 免費、免金鑰 | 全球多語新聞索引，只給標題、連結、來源、時間；全文需另抓。只能查最近約 3 個月，每 15 分鐘更新，用於即時擷取 |
+| 國際新聞 | GDELT GKG 2.1 原始檔（15 分鐘一檔） | 免費、免金鑰 | 每檔約 900 則，含網址、來源網站、機構名稱、主題與頁面標題；沒有全文。即時擷取每 5 分鐘檢查一次新檔，用關鍵字名單比對標題。原本規劃的 DOC 2.0 API 從本機連線時 HTTPS 被重置、HTTP 一直回 429，不採用 |
 | 歷史新聞（回測用） | GDELT GKG 2.0 原始檔（15 分鐘一檔）或 Google BigQuery 公開資料集 | 免費（BigQuery 有每月免費額度） | 回補 2 年新聞用；只有連結與後設資料，舊連結多已失效，抽取以標題為主 |
-| 國際新聞 | 各大廠 IR 新聞稿、央行與政府官網 RSS | 免費 | 一手來源，可信度最高 |
+| 國際新聞 | 各大廠 IR 新聞稿、央行與政府官網 RSS | 免費 | 一手來源，可信度最高。Broadcom、Alphabet、Tesla、Applied Materials、ASML、Lululemon、GlobalFoundries 的 IR 網站會擋本機，改用 SEC 申報（8-K／6-K）feed；SEC 與 BLS 要求 User-Agent 附聯絡信箱。Maersk、Hapag-Lloyd、Airbus 沒有可用的 feed，只靠 GDELT |
 | 國際新聞（不採用） | Reuters、Bloomberg、Dow Jones 等授權新聞 API | 付費 | 已決定只用免費來源，第一版不採用 |
 | 台股基本資料與行情 | [臺灣證券交易所 OpenAPI](https://data.gov.tw/en/datasets/11548) | 免費 | 政府資料開放授權；收盤價、本益比、指數 |
 | 台股整合資料 | [FinMind](https://finmind.github.io/en/) | 免費／付費 | 50+ 資料集：股價、產業別、月營收、三大法人；即時資料需付費會員 |
@@ -285,7 +285,7 @@ Dec 1, 2026 · @Danny
 
 | 資料表 | 主要欄位 | 說明 |
 | --- | --- | --- |
-| articles | id, source, url, title, published\_at, first\_seen\_at, lang, body\_hash, ingest\_mode（live / backfill） | 每則原始新聞；body\_hash 用來去重；ingest\_mode 區分即時與回補，命中率要分開統計 |
+| articles | id, source, url, title, published\_at, first\_seen\_at, lang, body\_hash, ingest\_mode（live / backfill） | 每則原始新聞；body\_hash 用來去重（第一版沒有全文，用正規化後的標題計算）；ingest\_mode 區分即時與回補，命中率要分開統計 |
 | events | id, event\_type, summary\_zh, surprise, surprise\_source, novelty, credibility, first\_article\_id, calendar\_event\_id, created\_at | 聚類後的事件，一個事件對多則新聞；surprise\_source 為 consensus／market\_implied／guidance／llm |
 | event\_articles | event\_id, article\_id | 事件與新聞的多對多關係 |
 | event\_factors | event\_id, factor\_id, direction | 事件影響的因子，每個事件最多 2 個 |
@@ -458,7 +458,7 @@ R 為個股報酬，R\_m 為加權指數（或該股所屬產業指數）報酬�
 
 **開發里程碑**
 
-1. **資料基礎（第 1–2 週）：** 每日抓取股票池行情（上市與上櫃）；因子代理指標與隔夜指標的歷史行情；GDELT DOC API 與 IR 新聞擷取、去重、存庫；經濟行事曆的官方發布排程。
+1. **資料基礎（第 1–2 週）：** 每日抓取股票池行情（上市與上櫃）；因子代理指標與隔夜指標的歷史行情；GDELT（GKG 原始檔）與 IR 新聞擷取、去重、存庫；經濟行事曆的官方發布排程。
 2. **知識圖譜與因子 v0（第 2–4 週）：** 人工建立 30 家國際大廠到台股的關係表，約 200 條邊；建主題曝險邊；估計因子敏感度與「照抄隔夜」基準係數，設定每月重估排程。
 3. **事件抽取（第 3–5 週）：** 提示與 100 則標註測試集（含因子欄位）；抽取準確率達 85%。另外用同一組測試集只給標題重跑一次，量測「只有標題」時的準確率，作為回測品質的參考。
 4. **歷史回測（第 5–8 週）：** 從 GDELT GKG 原始檔或 BigQuery 回補過去 2 年新聞，算出各「事件 × 關係」組的命中率與信心度，並和「照抄隔夜」基準比較；計算開盤後漂移命中率；回補能取得的歷史共識值。若某些組的樣本數湊不到 15 筆，記錄下來，留到上線後累積。
@@ -479,6 +479,14 @@ R 為個股報酬，R\_m 為加權指數（或該股所屬產業指數）報酬�
 - 還原收盤價（adj\_close）用交易所公告的除權息、減資、變更面額參考價計算，存在新增的 price\_adjustments 表（v0.6）。
 - 股票池存成版控裡的 CSV（`seeds/tw_universe.csv`），由 0050、0051 持股與國際大廠名單的候選台股產生；成分股調整時手動更新或重跑產生腳本，變動經過 git 才生效（v0.6）。
 - FREIGHT 的 SCFI 沒有免費歷史：從 2026-12 開始每週累積，並提供 CSV 匯入；累積滿 52 週前 FREIGHT 沒有敏感度，航運股的運價影響先走知識圖譜路徑（v0.7）。
+- 即時新聞改用 GDELT GKG 原始檔，不用 DOC API；即時與回補用同一份資料、同一套篩選（v0.8）。
+- 新聞篩選與來源存成版控裡的 CSV：`seeds/news_watchlist.csv`（關鍵字名單，比對標題）與 `seeds/news_feeds.csv`（官方 RSS）。去重先比網址（去掉追蹤參數），再比正規化標題的雜湊，時間窗 7 天；RSS 裡發布超過 7 天的舊稿不寫入（v0.8）。
+
+**v0.8 修改紀錄**（2026-12-02，實作新聞擷取時調整）
+
+- 即時新聞來源由 GDELT DOC API 改為 GKG 原始檔；記錄 IR feed 可用性與 SEC／BLS 的聯絡信箱要求。
+- articles.body\_hash 第一版用正規化標題計算。
+- 已決定事項：GKG、關鍵字名單與 feed 清單、去重規則。
 
 **v0.7 修改紀錄**（2026-12-02，實作因子與隔夜指標行情時調整）
 

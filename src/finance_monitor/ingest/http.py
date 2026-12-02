@@ -20,6 +20,10 @@ class FetchError(RuntimeError):
     """重試後仍取不到可用的資料。"""
 
 
+class NotFoundError(FetchError):
+    """404：資源不存在（例：GDELT 偶爾缺某個 15 分鐘的檔案），不重試。"""
+
+
 class ThrottledClient:
     """同一個來源的請求之間至少間隔 min_interval 秒；失敗時指數退避重試。"""
 
@@ -49,12 +53,15 @@ class ThrottledClient:
         self._last_request = time.monotonic()
 
     def get_json(self, url: str, params: dict[str, str]) -> dict[str, Any]:
-        return self._get(url, params, as_json=True)
+        return self._get(url, params, mode="json")
 
-    def get_text(self, url: str, params: dict[str, str]) -> str:
-        return self._get(url, params, as_json=False)
+    def get_text(self, url: str, params: dict[str, str] | None = None) -> str:
+        return self._get(url, params or {}, mode="text")
 
-    def _get(self, url: str, params: dict[str, str], *, as_json: bool) -> Any:
+    def get_bytes(self, url: str, params: dict[str, str] | None = None) -> bytes:
+        return self._get(url, params or {}, mode="bytes")
+
+    def _get(self, url: str, params: dict[str, str], *, mode: str) -> Any:
         last_error: Exception | None = None
         for attempt in range(self.retries + 1):
             if attempt:
@@ -63,10 +70,15 @@ class ThrottledClient:
                 time.sleep(delay)
             self._wait_turn()
             try:
-                response = self._client.get(url, params=params)
+                # params 為空時不要傳：httpx 會用空的 params 取代網址裡原有的查詢字串
+                response = self._client.get(url, params=params or None)
+                if response.status_code == 404:
+                    raise NotFoundError(f"{url} 不存在（404）")
                 response.raise_for_status()
-                if not as_json:
+                if mode == "text":
                     return response.text
+                if mode == "bytes":
+                    return response.content
                 payload = response.json()
             except (httpx.HTTPError, json.JSONDecodeError) as exc:
                 last_error = exc

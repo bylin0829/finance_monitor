@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from apscheduler.schedulers.blocking import BlockingScheduler
 from apscheduler.triggers.base import BaseTrigger
 from apscheduler.triggers.cron import CronTrigger
+from apscheduler.triggers.interval import IntervalTrigger
 
 from finance_monitor.clock import UTC
 
@@ -26,6 +27,31 @@ def _market_prices_daily() -> None:
     from finance_monitor.ingest.market_prices import daily_update
 
     daily_update()
+
+
+# 新聞輪詢器記得上次處理到哪裡，整個排程程序共用同一個
+_pollers: dict[str, object] = {}
+
+
+def _gdelt_poll() -> None:
+    from finance_monitor.db import get_engine
+    from finance_monitor.ingest.gdelt import GdeltPoller
+
+    if "gdelt" not in _pollers:
+        _pollers["gdelt"] = GdeltPoller(get_engine())
+    poller = _pollers["gdelt"]
+    poller.poll()
+
+
+def _rss_poll() -> None:
+    from finance_monitor.config import get_settings
+    from finance_monitor.db import get_engine
+    from finance_monitor.ingest.rss import RssPoller
+
+    if "rss" not in _pollers:
+        _pollers["rss"] = RssPoller(get_engine(), contact_email=get_settings().contact_email)
+    poller = _pollers["rss"]
+    poller.poll()
 
 
 @dataclass(frozen=True)
@@ -50,6 +76,9 @@ JOBS: list[JobSpec] = [
         _market_prices_daily,
         CronTrigger(hour=22, minute=30, timezone=UTC),
     ),
+    # 延遲目標：IR／官方 RSS < 10 分鐘、GDELT < 30 分鐘（GDELT 每 15 分鐘出一檔）
+    JobSpec("rss_poll", _rss_poll, IntervalTrigger(minutes=5, timezone=UTC)),
+    JobSpec("gdelt_poll", _gdelt_poll, IntervalTrigger(minutes=5, timezone=UTC)),
 ]
 
 

@@ -16,6 +16,8 @@ class Settings(BaseSettings):
     database_url: str = DEFAULT_DATABASE_URL
     fred_api_key: str | None = None
     finmind_token: str | None = None
+    # SEC EDGAR 與 BLS 要求 User-Agent 附聯絡信箱；不設定時略過這些 RSS
+    contact_email: str | None = None
     log_level: str = "INFO"
 
 
