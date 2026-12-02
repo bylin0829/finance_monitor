@@ -1,4 +1,4 @@
-# 國際新聞 → 台股個股影響分析：設計規格 v0.9
+# 國際新聞 → 台股個股影響分析：設計規格 v0.10
 
 Dec 1, 2026 · @Danny
 
@@ -482,6 +482,13 @@ R 為個股報酬，R\_m 為加權指數（或該股所屬產業指數）報酬�
 - 即時新聞改用 GDELT GKG 原始檔，不用 DOC API；即時與回補用同一份資料、同一套篩選（v0.8）。
 - 新聞篩選與來源存成版控裡的 CSV：`seeds/news_watchlist.csv`（關鍵字名單，比對標題）與 `seeds/news_feeds.csv`（官方 RSS）。去重先比網址（去掉追蹤參數），再比正規化標題的雜湊，時間窗 7 天；RSS 裡發布超過 7 天的舊稿不寫入（v0.8）。
 - 經濟行事曆先做美國總經（CPI、非農、GDP、PCE、ISM 製造業）與 FOMC；中國的 PMI、CPI、出口先不做；30 家大廠的財報日另開一個功能。CPI 與非農的排程用 FRED API 金鑰取得（v0.9）。
+- 30 家大廠的財報日：歷史用 SEC EDGAR 的 8-K Item 2.02 送件時間（2023-01 起），未來 60 天用 Nasdaq 財報日曆；沒有美國掛牌（三星、SK hynix、Maersk、Hapag-Lloyd、Adidas、Airbus）與外國私人發行人的歷史（ASML、GlobalFoundries）暫時沒有來源。30 家大廠名單存成 `seeds/intl_companies.csv`，寫入 entities（v0.10）。
+
+**v0.10 修改紀錄**（2026-12-02，實作大廠財報日時調整）
+
+- 財報日來源：歷史用 EDGAR 8-K（精確到秒），未來用 Nasdaq 財報日曆（預估時間：盤前美東 08:00、其餘 16:30；8-K 出現後以實際時間取代）。
+- 30 家大廠名單成為 `seeds/intl_companies.csv`，由 `universe-sync` 寫入 entities（type = company）。
+- 已決定事項：6 家沒有美國掛牌的公司財報日暫無來源；財報「前次財測中值」共識值仍待做。
 
 **v0.9 修改紀錄**（2026-12-02，實作經濟行事曆時調整）
 

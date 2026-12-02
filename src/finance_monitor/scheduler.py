@@ -35,6 +35,12 @@ def _calendar_daily() -> None:
     daily_update()
 
 
+def _earnings_daily() -> None:
+    from finance_monitor.ingest.earnings import daily_update
+
+    daily_update()
+
+
 # 新聞輪詢器記得上次處理到哪裡，整個排程程序共用同一個
 _pollers: dict[str, object] = {}
 
@@ -84,6 +90,8 @@ JOBS: list[JobSpec] = [
     ),
     # 行事曆每天同步一次（spec 寫每週，改成每天才能及早發現改期）；台北 07:00 = UTC 23:00
     JobSpec("calendar_daily", _calendar_daily, CronTrigger(hour=23, minute=0, timezone=UTC)),
+    # 大廠財報日每天同步一次，排在行事曆之後：台北 07:10 = UTC 23:10
+    JobSpec("earnings_daily", _earnings_daily, CronTrigger(hour=23, minute=10, timezone=UTC)),
     # 延遲目標：IR／官方 RSS < 10 分鐘、GDELT < 30 分鐘（GDELT 每 15 分鐘出一檔）
     JobSpec("rss_poll", _rss_poll, IntervalTrigger(minutes=5, timezone=UTC)),
     JobSpec("gdelt_poll", _gdelt_poll, IntervalTrigger(minutes=5, timezone=UTC)),

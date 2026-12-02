@@ -44,19 +44,27 @@ def db_check() -> None:
 
 @app.command("universe-sync")
 def universe_sync() -> None:
-    """把 9 個因子寫入 entities，再把 seeds/ 的兩份 CSV（台股股票池、市場指標）寫入 assets。"""
+    """因子與 30 家國際大廠寫入 entities；台股股票池與市場指標兩份 CSV 寫入 assets。"""
     from sqlalchemy.orm import Session
 
     from finance_monitor.db import get_engine
     from finance_monitor.factors import FACTORS, sync_factors
-    from finance_monitor.universe import read_market_assets, read_universe, sync_assets
+    from finance_monitor.universe import (
+        read_companies,
+        read_market_assets,
+        read_universe,
+        sync_assets,
+        sync_companies,
+    )
 
-    tw_rows, market_rows = read_universe(), read_market_assets()
+    tw_rows, market_rows, companies = read_universe(), read_market_assets(), read_companies()
     with Session(get_engine()) as session, session.begin():
         sync_factors(session)
+        sync_companies(session, companies)
         result = sync_assets(session, tw_rows + market_rows)
     typer.echo(
-        f"因子 {len(FACTORS)} 個；台股 {len(tw_rows)} 個標的、市場指標 {len(market_rows)} 個"
+        f"因子 {len(FACTORS)} 個；國際大廠 {len(companies)} 家；"
+        f"台股 {len(tw_rows)} 個標的、市場指標 {len(market_rows)} 個"
     )
     typer.echo(f"新增 {len(result.added)}、更新 {len(result.updated)}")
     if result.not_in_csv:
@@ -147,6 +155,18 @@ def import_prices(
 def calendar() -> None:
     """同步經濟行事曆的官方發布排程（美國 CPI、非農、GDP、PCE、ISM 製造業、FOMC）。"""
     from finance_monitor.ingest.calendar import daily_update
+
+    summary = daily_update()
+    for code, n in summary.added.items():
+        typer.echo(f"{code}: 新增 {n}、刪除 {summary.removed[code]}")
+    for code, reason in summary.skipped.items():
+        typer.echo(f"{code}: 略過（{reason}）", err=True)
+
+
+@app.command()
+def earnings() -> None:
+    """同步 30 家國際大廠的財報日（歷史：SEC 8-K 2.02；未來：Nasdaq 財報日曆）。"""
+    from finance_monitor.ingest.earnings import daily_update
 
     summary = daily_update()
     for code, n in summary.added.items():

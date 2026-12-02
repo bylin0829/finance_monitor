@@ -6,7 +6,7 @@
 - GDP、PCE（個人所得與支出）：BEA 的 iCalendar，含精確時間。
 - ISM 製造業指數：每月第一個美國營業日美東 10:00（依規則推算，ISM 網站擋自動程式）。
 - FOMC：聯準會的會議日曆網頁，聲明在會議最後一天美東 14:00 公布。
-中國的 PMI、CPI、出口與大廠財報日之後再做。
+中國的 PMI、CPI、出口之後再做；大廠財報日在 earnings.py。
 
 同步規則：來源裡有、資料庫沒有的新增；未來的排程若來源已經沒有（改期），而且還沒有
 實際值、也沒有事件或劇本引用，就刪除。過去的排程一律保留。
@@ -15,6 +15,7 @@
 import html
 import logging
 import re
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, time, timedelta
 from zoneinfo import ZoneInfo
@@ -36,6 +37,7 @@ BEA_ICS = "https://www.bea.gov/news/schedule/ics/online-calendar-subscription.ic
 FOMC_CALENDAR = "https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm"
 # 往後推算規則型排程（ISM）的範圍
 RULE_HORIZON = timedelta(days=400)
+SUPERSEDE_WINDOW = timedelta(days=3)
 
 
 @dataclass(frozen=True)
@@ -46,6 +48,7 @@ class Indicator:
     source: str  # fred / bea / ism_rule / fomc
     ref: str = ""  # fred：release_id 與預期名稱；bea：比對 SUMMARY 的正規表示式
     local_time: time | None = None  # 來源只有日期時，用這個美東時間
+    entity_id: str | None = None  # 財報日：公司實體
 
 
 GDP_RELEASE = r"^(GDP|Gross Domestic Product)\b(?!\s+(by|for)\b)"  # 排除各州、郡、波多黎各
@@ -223,9 +226,20 @@ class CalendarSummary:
 
 
 def sync_indicator(
-    session: Session, indicator: Indicator, scheduled: list[datetime], *, now: datetime
+    session: Session,
+    indicator: Indicator,
+    scheduled: list[datetime],
+    *,
+    now: datetime,
+    confirmed_until: datetime | None = None,
+    superseded_by: Sequence[datetime] = (),
 ) -> tuple[int, int]:
-    """寫入排程並刪掉已改期的未來排程，回傳（新增、刪除）筆數。"""
+    """寫入排程並刪掉已改期的未來排程，回傳（新增、刪除）筆數。
+
+    confirmed_until：來源只涵蓋到這個時間，更晚的未來排程不因來源沒列出而刪除。
+    superseded_by：已確定的實際時間（例：財報 8-K 的送件時間）；前後 3 天內、
+    沒有實際值的其他排程視為被取代（預估日期變成實際時間），過去的也刪除。
+    """
     existing = {
         row.scheduled_at: row
         for row in session.scalars(
@@ -237,12 +251,28 @@ def sync_indicator(
     if new:
         session.execute(
             insert(CalendarEvent).on_conflict_do_nothing(),
-            [{"scheduled_at": t, "kind": indicator.kind, "indicator": indicator.code} for t in new],
+            [
+                {
+                    "scheduled_at": t,
+                    "kind": indicator.kind,
+                    "indicator": indicator.code,
+                    "entity_id": indicator.entity_id,
+                }
+                for t in new
+            ],
         )
+
+    def is_stale(t: datetime) -> bool:
+        if t in desired:
+            return False
+        if any(abs(t - s) <= SUPERSEDE_WINDOW for s in superseded_by):
+            return True
+        return t > now and (confirmed_until is None or t <= confirmed_until)
+
     stale = [
         row.id
         for t, row in existing.items()
-        if t > now and t not in desired and row.actual is None and row.released_at is None
+        if is_stale(t) and row.actual is None and row.released_at is None
     ]
     removed = 0
     if stale:
