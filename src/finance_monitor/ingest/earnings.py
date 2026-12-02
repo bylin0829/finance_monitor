@@ -6,6 +6,7 @@
 - 未來：Nasdaq 的財報日曆，一天一個請求，往後掃 SCAN_DAYS 天。只有日期與盤前／盤後，
   時間是預估值：盤前美東 08:00，其餘美東 16:30。台股在美股前一天收盤，這個預估差幾小時不影響
   「從哪個台股交易日起算」。8-K 出現後，預估的那一列會被實際時間取代。
+- 交車數、初步結果預告等也用 Item 2.02 的申報不算財報日（split_preliminary）。
 - 沒有美國掛牌的公司（三星、SK hynix、Maersk、Hapag-Lloyd、Adidas、Airbus）目前沒有來源。
 """
 
@@ -33,6 +34,8 @@ log = logging.getLogger(__name__)
 EDGAR_SUBMISSIONS = "https://data.sec.gov/submissions"
 NASDAQ_CALENDAR = "https://api.nasdaq.com/api/calendar/earnings"
 SCAN_DAYS = 60
+# 季度財報間隔約 90 天；30 天內還有下一筆 2.02，前一筆是預告（見 split_preliminary）
+PRELIMINARY_WINDOW = timedelta(days=30)
 NASDAQ_NO_RECORD = 1002
 PRE_MARKET = time(8, 0)
 AFTER_HOURS = time(16, 30)
@@ -157,14 +160,16 @@ def update_earnings(
         if upcoming is None:
             if not filings:
                 continue
-            scheduled, confirmed = filings, now - timedelta(days=1)  # 不刪任何未來排程
+            estimates: list[datetime] = []
+            confirmed = now - timedelta(days=1)  # 不刪任何未來排程
         else:
             estimates = [
                 t
                 for t in upcoming.get(company.us_ticker.upper(), [])
                 if all(abs(t - f) > SUPERSEDE_WINDOW for f in filings)
             ]
-            scheduled, confirmed = filings + estimates, confirmed_until
+            confirmed = confirmed_until
+        results, preliminary = split_preliminary(filings, estimates)
         indicator = Indicator(
             code, "earnings", f"{company.name} 財報", "earnings", "", None, company.id
         )
@@ -172,14 +177,35 @@ def update_earnings(
             added, removed = sync_indicator(
                 session,
                 indicator,
-                scheduled,
+                results + estimates,
                 now=now,
                 confirmed_until=confirmed,
-                superseded_by=filings,
+                # 預告本身也放進來：以前寫入過的預告列會因此被刪掉
+                superseded_by=results + preliminary,
             )
         summary.added[code], summary.removed[code] = added, removed
-        log.info("財報日 %s：%d 筆，新增 %d、刪除 %d", company.id, len(scheduled), added, removed)
+        log.info(
+            "財報日 %s：%d 筆（略過預告 %d 筆），新增 %d、刪除 %d",
+            company.id, len(results) + len(estimates), len(preliminary), added, removed,
+        )  # fmt: skip
     return summary
+
+
+def split_preliminary(
+    filings: list[datetime], estimates: list[datetime]
+) -> tuple[list[datetime], list[datetime]]:
+    """把 8-K 2.02 分成（季度財報、預告）。
+
+    Item 2.02 不只用在季度財報：Tesla 每季初的交車數、各公司財報前的初步結果預告也用它。
+    這些不是排定的財報，屬於突發新聞，交給新聞流程。判斷方式：PRELIMINARY_WINDOW 內
+    後面還有另一筆 2.02 或 Nasdaq 預估的財報日，前一筆就是預告。
+    """
+    later = sorted(filings + estimates)
+    results, preliminary = [], []
+    for f in filings:
+        is_prelim = any(f < t <= f + PRELIMINARY_WINDOW for t in later)
+        (preliminary if is_prelim else results).append(f)
+    return results, preliminary
 
 
 def daily_update(engine: Engine | None = None) -> CalendarSummary:

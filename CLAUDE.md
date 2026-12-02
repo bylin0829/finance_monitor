@@ -51,7 +51,7 @@ uv run alembic revision --autogenerate -m "說明"        # 改 models.py 後產
 - `seeds/news_watchlist.csv`、`seeds/news_feeds.csv`：新聞的關鍵字名單（比對標題，`=` 開頭的詞區分大小寫）與官方 RSS 清單。`user_agent=contact` 的 feed（SEC、BLS）要在 .env 設 CONTACT_EMAIL 才會抓。
 - `src/finance_monitor/ingest/news.py`、`gdelt.py`、`rss.py`：新聞的去重與寫入、GKG 原始檔輪詢、RSS 輪詢。first_seen_at 一律是系統實際看到的時間。
 - `src/finance_monitor/ingest/calendar.py`：經濟行事曆的指標清單（`INDICATORS`）與各來源。未來的排程改期時會刪除舊列，但有實際值或被事件、劇本引用的不刪。
-- `seeds/intl_companies.csv`、`src/finance_monitor/ingest/earnings.py`：30 家國際大廠（id 與 news_feeds 的 entity 欄一致；`universe-sync` 寫入 entities）與財報日。8-K 送件時間取代預估日期（前後 3 天內視為同一場，`sync_indicator` 的 `superseded_by`）；Nasdaq 只涵蓋 60 天，更晚的未來排程不刪（`confirmed_until`）。cik 空白的公司不抓 EDGAR。
+- `seeds/intl_companies.csv`、`src/finance_monitor/ingest/earnings.py`：30 家國際大廠（id 與 news_feeds 的 entity 欄一致；`universe-sync` 寫入 entities）與財報日。8-K 送件時間取代預估日期（前後 3 天內視為同一場，`sync_indicator` 的 `superseded_by`）；Nasdaq 只涵蓋 60 天，更晚的未來排程不刪（`confirmed_until`）。cik 空白的公司不抓 EDGAR。30 天內後面還有另一筆 2.02 的是預告或交車數（`split_preliminary`），不算財報日。
 - `src/finance_monitor/ingest/tw_sources.py`：證交所與櫃買中心的介面與解析。欄位一律依名稱取值（兩個交易所都改過欄位）。證交所限速每 3 秒一個請求，不要調快，否則會被暫時封鎖 IP。
 - `src/finance_monitor/ingest/tw_prices.py`：行情寫入、斷點續抓與 adj_close。adj_close 由 `price_adjustments`（交易所公告的參考價）往回調整算出，只能用來算報酬；還原後單日漲跌超過 11% 會警告，通常是漏了價格調整。
 - 測試：`tests/conftest.py` 的 `migrated_engine` 在 pytest 暫存目錄建新的 SQLite 檔並升級到最新 migration，不會碰到正式資料庫；`fresh_engine` 每個測試各給一個全新的資料庫。擷取的測試用假的來源，不連網。
