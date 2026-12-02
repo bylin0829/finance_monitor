@@ -4,9 +4,40 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## 專案現況
 
-目前只有設計規格 [docs/spec.md](docs/spec.md)，還沒有程式碼，也沒有建置、測試指令。規格是唯一的依據：實作前先讀相關章節，實作與規格不一致時，先問使用者要改哪一邊。開始寫程式後，請把建置、lint、測試（含跑單一測試）的指令補進本檔。
+設計規格在 [docs/spec.md](docs/spec.md)，是唯一的依據：實作前先讀相關章節，實作與規格不一致時，先問使用者要改哪一邊。目前進行到里程碑 1（資料基礎）。
 
-規劃的技術選型：Python + APScheduler 做擷取與排程；PostgreSQL + TimescaleDB + pgvector；Claude API 做事件抽取；FastAPI 後端；Next.js 前端；Docker Compose 部署在單一主機。
+只在 Windows 本機執行，不用 Docker。技術選型：Python 3.12（uv 管理）+ APScheduler 做擷取與排程；SQLite（WAL 模式，檔案在 `data/`，不需要安裝資料庫服務；不要引入需要編譯的擴充）；SQLAlchemy 2 + Alembic；Claude API 做事件抽取；FastAPI 後端；Next.js 前端（尚未建立）。第一次安裝見 [docs/setup-windows.md](docs/setup-windows.md)。
+
+## 常用指令
+
+```sh
+cp .env.example .env               # 第一次：建立設定檔（可不改，預設資料庫是 data/finance_monitor.db）
+uv sync                            # 安裝相依套件
+uv run alembic upgrade head        # 套用 migration
+uv run finance-monitor db-check    # 確認資料庫檔案、SQLite 版本與 migration 版本
+uv run finance-monitor scheduler   # 啟動排程
+
+uv run pytest                                          # 全部測試；資料庫測試自動用暫存目錄的 SQLite 檔
+uv run pytest tests/test_migrations.py::test_impacts_are_immutable   # 單一測試
+uv run pytest -m "not db"                              # 只跑不需要資料庫的測試
+uv run ruff format . && uv run ruff check .            # 格式與 lint
+
+uv run alembic revision --autogenerate -m "說明"        # 改 models.py 後產生 migration
+```
+
+## 程式結構
+
+- `src/finance_monitor/db/models.py`：所有資料表，對應規格「資料庫結構」一節。改表一定要同時產生 Alembic migration。
+- `migrations/versions/`：Alembic migration。只新增表的觸發器寫在 migration 的原生 SQL 裡，autogenerate 不會產生，新增同類表時要手動補。`tests/test_migrations.py::test_migration_matches_models` 會檢查 models 與 migration 是否一致。
+- `alembic.ini` 只能用 ASCII：Alembic 在中文版 Windows 用 cp950 讀它，放中文會出錯。
+- `src/finance_monitor/scheduler.py`：排程工作在 `JOBS` 註冊；排程時區一律 UTC。
+- `src/finance_monitor/clock.py`：時間工具。存入資料庫的時間一律帶時區並轉成 UTC，`to_utc` 會拒絕沒有時區的時間；ruff 的 DTZ 規則也會擋下 naive datetime。
+- 資料庫是 SQLite，連線一律經過 `db/session.py` 的 `make_engine`（Alembic 與測試也是）：它打開外鍵檢查、WAL、等鎖時間，並讓 SAVEPOINT 與交易內 DDL 正常運作。不要直接 `create_engine`。
+- SQLite 的型別約定（見 `models.py` 開頭）：時間欄位一律用 `db/types.py` 的 `UTCDateTime`（存 UTC 字串、拒絕 naive datetime）；主鍵用 `Integer`（`BigInteger` 不會自動編號）；清單用 `JSON`。
+- SQLite 改表要用 Alembic batch 模式（`env.py` 已開 `render_as_batch`）。batch 模式會重建表，重建後原本的觸發器會消失，改到只新增的表時要在 migration 裡重建觸發器。
+- `relations` 的觸發器逐欄列出「不能改的欄位」；替 `relations` 加欄位時要重建觸發器，`test_relations_trigger_locks_every_column` 會檢查。
+- SQLite 同一時間只有一個寫入者：寫入交易要短，大量回補分批 commit。
+- 測試：`tests/conftest.py` 的 `migrated_engine` 在 pytest 暫存目錄建新的 SQLite 檔並升級到最新 migration，不會碰到正式資料庫。
 
 ## 架構上不能違反的原則
 
@@ -21,7 +52,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 - **系統必須和「照抄隔夜」基準比較**：台灣夜間的新聞，隔夜美股、ADR、期貨通常已經反應。方向命中率一律在同一批樣本上和基準比較；另外看開盤後漂移（第一個開盤價到第 5 日收盤）。信心度「高」不能低於基準。
 - **信心度來自歷史回測**：依「事件類型 × 關係類型」分組統計異常報酬的方向命中率（因子曝險再依因子細分），不是模型給的分數。
 - **事件聚類不用 LLM**：用文字向量相似度加 72 小時時間窗。
-- **`impacts`、`relations`、`factor_exposures` 只新增、不修改**：`impacts` 記錄 `model_version` 與 `graph_as_of`；`relations` 用 `valid_from`／`valid_to` 保留歷史版本；`factor_exposures` 用 `window_end` 區分版本。
+- **`impacts`、`relations`、`factor_exposures` 只新增、不修改**：`impacts` 記錄 `model_version` 與 `graph_as_of`；`relations` 用 `valid_from`／`valid_to` 保留歷史版本，唯一允許的 UPDATE 是把 `valid_to` 從空值填上；`factor_exposures` 用 `window_end` 區分版本。這些規則由資料庫觸發器強制，不要為了方便而移除。
 - **避免前視偏差**：所有時間一律存 UTC，並記錄 `first_seen_at`；判斷與回測只能用這個時間點以前的資料，包括當時已估好的敏感度，以及 ALFRED 的當時公布值（不用事後修正值）。權重只用前 70% 的歷史期間調整，最後 30% 留作驗證。
 - **台股時間對齊**：台股 13:30 收盤，收盤後（以及開盤前）的新聞從下一個交易日起算，基準是前一個收盤價，開盤跳空也算在內。盤中新聞要標記，和盤後新聞分開統計。
 - **固定的分類**：事件類型代碼（EARN、ORDER、CAPEX、TRADE、GEO、MACRO、COMM、REG、SUPPLY）與關係類型是固定的，改動會讓過去的回測統計失效，要先和使用者確認。

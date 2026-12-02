@@ -1,4 +1,4 @@
-# 國際新聞 → 台股個股影響分析：設計規格 v0.3
+# 國際新聞 → 台股個股影響分析：設計規格 v0.5
 
 Dec 1, 2026 · @Danny
 
@@ -279,19 +279,19 @@ Dec 1, 2026 · @Danny
 
 ## 資料庫結構
 
-用 PostgreSQL；價格表改用 TimescaleDB 擴充。兩個關鍵原則：「新聞」與「事件」分開存，多則報導會歸到同一個事件；所有可交易標的與市場指標都放在 `assets` 表，預測對象用 `asset_id` 而不是台股代號，之後加入新台幣等其他資產時不必改表。
+用 SQLite（單一檔案，不需要常駐服務）：日線資料約 200 檔 × 數年、新聞數十萬則，SQLite 就夠快。排程與網站是不同程序，連線一律開 WAL 模式並設定等鎖時間；SQLite 同一時間只有一個寫入者，寫入交易要短，大量回補分批 commit。時間欄位存 UTC 字串，由應用層拒絕沒有時區的時間。兩個關鍵原則：「新聞」與「事件」分開存，多則報導會歸到同一個事件；所有可交易標的與市場指標都放在 `assets` 表，預測對象用 `asset_id` 而不是台股代號，之後加入新台幣等其他資產時不必改表。
 
 | 資料表 | 主要欄位 | 說明 |
 | --- | --- | --- |
-| articles | id, source, url, title, published\_at, first\_seen\_at, lang, body\_hash | 每則原始新聞；body\_hash 用來去重 |
+| articles | id, source, url, title, published\_at, first\_seen\_at, lang, body\_hash, ingest\_mode（live / backfill） | 每則原始新聞；body\_hash 用來去重；ingest\_mode 區分即時與回補，命中率要分開統計 |
 | events | id, event\_type, summary\_zh, surprise, surprise\_source, novelty, credibility, first\_article\_id, calendar\_event\_id, created\_at | 聚類後的事件，一個事件對多則新聞；surprise\_source 為 consensus／market\_implied／guidance／llm |
 | event\_articles | event\_id, article\_id | 事件與新聞的多對多關係 |
 | event\_factors | event\_id, factor\_id, direction | 事件影響的因子，每個事件最多 2 個 |
 | entities | id, type（company / theme / country / agency / factor）, name, aliases\[\], us\_ticker, tw\_code | 實體字典；台股公司 tw\_code 為股票代號；因子也是實體 |
 | relations | from\_id, to\_id, relation\_type, direction, weight, exposure, source\_note, verified\_at, valid\_from, valid\_to, created\_at | 知識圖譜的邊；修改時不覆蓋，舊邊填 valid\_to、另新增一筆 |
-| assets | id, asset\_type（tw\_stock / index / fx / rate / commodity / adr / future）, code, name, entity\_id, market, timezone | 所有標的與市場指標：台股個股、加權與產業指數、因子代理指標、隔夜指標 |
+| assets | id, asset\_type（tw\_stock / index / fx / rate / commodity / adr / future）, code, name, entity\_id, market, timezone | 所有標的與市場指標：台股個股、加權與產業指數、因子代理指標、隔夜指標。因子代理指標的 entity\_id 指向該因子（例：費城半導體 → SEMI） |
 | prices | asset\_id, date, open, high, low, close, volume, adj\_close | 日線行情，涵蓋 assets 表所有標的 |
-| factor\_exposures | asset\_id, factor\_id, model（factor / baseline）, rho, beta, t\_stat, n, lag\_days, window\_end, estimated\_at | 因子敏感度與「照抄隔夜」基準的迴歸係數；只新增不覆蓋 |
+| factor\_exposures | asset\_id, regressor\_id, model（factor / baseline）, rho, beta, t\_stat, n, lag\_days, window\_end, estimated\_at | 因子敏感度與「照抄隔夜」基準的迴歸係數；只新增不覆蓋。regressor\_id 指向 assets：因子模型是因子的代理指標，基準模型是隔夜指標（ADR 不是因子，所以不用 factor\_id） |
 | overnight\_snapshots | taken\_at, asset\_id, last\_price, last\_trade\_at, ref\_close | 每天 08:45 抓的隔夜指標最新報價 |
 | calendar\_events | id, scheduled\_at, kind（data / central\_bank / earnings）, entity\_id, indicator, consensus, consensus\_source, previous, actual, actual\_source, released\_at | 經濟行事曆 |
 | calendar\_scenarios | calendar\_event\_id, scenario（above / below）, asset\_id, score, path\_explain, computed\_at | 公布前算好的劇本 |
@@ -340,7 +340,7 @@ LLM 只負責「讀新聞、填表格」，不負責挑個股。個股由知識�
 - 必填 `evidence` 欄位，引用原文句子，方便人工快速檢查。
 - LLM 給的 `surprise` 只在沒有共識預期、市場隱含機率或財測可比時使用，見「三個分數的定義」。
 - 附 10 則人工標註好的範例，涵蓋每個事件類型，其中至少 2 則是「與台股無關」，讓模型學會放棄。
-- 事件聚類（判斷是否為同一事件）用文字向量相似度加上 72 小時時間窗，不交給 LLM，節省成本。
+- 事件聚類（判斷是否為同一事件）用文字向量相似度加上 72 小時時間窗，不交給 LLM，節省成本。72 小時內的新聞只有幾千則，相似度在 Python 裡計算，向量存成一般欄位（float32 位元組），不用向量資料庫。
 - 每次更改提示都用同一組 100 則測試新聞重跑，準確率不能下降才上線。
 
 ## 驗證方法
@@ -435,12 +435,12 @@ R 為個股報酬，R\_m 為加權指數（或該股所屬產業指數）報酬�
 | 層 | 建議 | 理由 |
 | --- | --- | --- |
 | 擷取與排程 | Python + APScheduler（之後可換 Airflow） | 金融資料套件最完整 |
-| 資料庫 | PostgreSQL + TimescaleDB + pgvector | 一套資料庫同時存關聯資料、行情與文字向量 |
+| 資料庫 | SQLite（WAL 模式） | 資料量小、自用；不用安裝與維護資料庫服務，備份就是複製檔案。若日後寫入衝突頻繁（例如回補與即時擷取互相等鎖），再改回 PostgreSQL |
 | 事件抽取 | Claude API（結構化 JSON 輸出） | 中英文理解好，可要求固定格式 |
 | 敏感度估計 | Python（pandas、statsmodels） | 迴歸與 t 值 |
 | 後端 API | FastAPI | 與 Python 管線共用程式碼 |
 | 前端 | Next.js + 圖表套件 | 事件流與個股頁的互動需求 |
-| 部署 | 一台雲端主機 + Docker Compose | 第一版流量小，不需要拆服務 |
+| 部署 | 本機 Windows：資料庫是專案 `data/` 下的 SQLite 檔，排程與網站由 Windows 工作排程器開機啟動 | 只在 Windows 上自用，不需要 Docker 與 WSL2 |
 
 **法規注意事項**
 
@@ -467,6 +467,25 @@ R 為個股報酬，R\_m 為加權指數（或該股所屬產業指數）報酬�
 - 國際大廠名單採用「個股映射」一節列出的 30 家。
 - 新聞只用免費來源：GDELT、大廠 IR 新聞稿、央行與政府官網 RSS。
 - 第一版只預測台股個股，但加入因子層、隔夜市場基準與經濟行事曆，架構上預留其他資產。
+
+**已決定事項**（2026-12-02）
+
+- 只在 Windows 本機執行，不用 Docker。
+- 資料庫先用 SQLite，不用 PostgreSQL（v0.5 變更；原本決定用原生安裝的 PostgreSQL 17）。
+
+**v0.5 修改紀錄**（2026-12-02）
+
+- 資料庫由 PostgreSQL 17 改為 SQLite（WAL 模式），省去安裝與維護資料庫服務。只新增表的觸發器改用 SQLite 語法；時間欄位改存 UTC 字串，由應用層強制帶時區；entities.aliases 由陣列改為 JSON；事件向量改存 float32 位元組。
+- 已知取捨：同一時間只有一個寫入者，寫入交易要短、回補分批 commit；寫入衝突頻繁時再改回 PostgreSQL。
+
+**v0.4 修改紀錄**（2026-12-02）
+
+- 部署改為 Windows 本機，不用 Docker；資料庫改為原生 PostgreSQL 17，拿掉 TimescaleDB 與 pgvector，事件聚類的向量相似度改在 Python 計算。
+
+**v0.3.1 修改紀錄**（2026-12-02，實作資料庫時調整）
+
+- factor\_exposures 的 factor\_id 改為 regressor\_id，指向 assets：「照抄隔夜」基準的迴歸變數包含 ADR，ADR 不是因子。因子代理指標在 assets.entity\_id 標明對應的因子。
+- articles 新增 ingest\_mode（live / backfill），落實「回測與上線命中率分開統計」。
 
 **v0.3 修改紀錄**（2026-12-01）
 
