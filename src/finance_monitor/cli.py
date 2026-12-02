@@ -18,20 +18,23 @@ def _setup_logging() -> None:
 
 @app.command("db-check")
 def db_check() -> None:
-    """確認資料庫連得上，並顯示 PostgreSQL 版本與目前的 migration 版本。"""
+    """確認資料庫開得起來，並顯示檔案位置、SQLite 版本與目前的 migration 版本。"""
     from finance_monitor.db import get_engine
 
-    with get_engine().connect() as conn:
-        server_version = conn.execute(text("SHOW server_version")).scalar_one()
+    engine = get_engine()
+    with engine.connect() as conn:
+        sqlite_version = conn.execute(text("SELECT sqlite_version()")).scalar_one()
+        journal_mode = conn.exec_driver_sql("PRAGMA journal_mode").scalar_one()
         has_version_table = conn.execute(
-            text("SELECT to_regclass('alembic_version') IS NOT NULL")
-        ).scalar_one()
+            text("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'alembic_version'")
+        ).scalar()
         revision = (
             conn.execute(text("SELECT version_num FROM alembic_version")).scalar()
             if has_version_table
             else None
         )
-    typer.echo(f"PostgreSQL：{server_version}")
+    typer.echo(f"資料庫檔案：{engine.url.database}")
+    typer.echo(f"SQLite：{sqlite_version}（journal_mode={journal_mode}）")
     typer.echo(f"migration 版本：{revision or '尚未執行'}")
 
 

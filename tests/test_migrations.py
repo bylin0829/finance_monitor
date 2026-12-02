@@ -1,11 +1,15 @@
-"""在真實的 PostgreSQL 上檢查 migration。需要 TEST_DATABASE_URL。"""
+"""在真實的 SQLite 檔案上檢查 migration、觸發器與連線設定。"""
 
 from datetime import UTC, date, datetime
 
 import pytest
 from alembic import command
-from sqlalchemy import Engine, text
-from sqlalchemy.exc import DBAPIError
+from sqlalchemy import Engine, inspect, text
+from sqlalchemy.exc import DBAPIError, IntegrityError
+from sqlalchemy.orm import Session
+
+from finance_monitor.clock import TAIPEI
+from finance_monitor.db.models import Article, Relation
 
 pytestmark = pytest.mark.db
 
@@ -35,7 +39,7 @@ def _seed_graph(conn) -> int:
             "source_note, verified_at, valid_from) VALUES "
             "('NVDA', 'TW2382', 'supplier', 1, 0.6, '法說會', :d, :d) RETURNING id"
         ),
-        {"d": date(2026, 1, 1)},
+        {"d": "2026-01-01"},
     ).scalar_one()
 
 
@@ -47,7 +51,7 @@ def test_relations_only_allow_closing_valid_to(migrated_engine: Engine):
         # 允許：舊邊填 valid_to
         conn.execute(
             text("UPDATE relations SET valid_to = :d WHERE id = :id"),
-            {"d": date(2026, 6, 30), "id": relation_id},
+            {"d": "2026-06-30", "id": relation_id},
         )
 
         # 不允許：改其他欄位
@@ -70,7 +74,6 @@ def test_relations_only_allow_closing_valid_to(migrated_engine: Engine):
 
 
 def test_impacts_are_immutable(migrated_engine: Engine):
-    now = datetime(2026, 12, 1, tzinfo=UTC)
     with migrated_engine.connect() as conn:
         trans = conn.begin()
         conn.execute(
@@ -84,7 +87,7 @@ def test_impacts_are_immutable(migrated_engine: Engine):
                 "INSERT INTO articles (source, url, title, first_seen_at) "
                 "VALUES ('test', 'https://example.com/a', 't', :now) RETURNING id"
             ),
-            {"now": now},
+            {"now": "2026-12-01 00:00:00.000000"},
         ).scalar_one()
         event_id = conn.execute(
             text(
@@ -100,7 +103,7 @@ def test_impacts_are_immutable(migrated_engine: Engine):
                 "path_explain, model_version, graph_as_of) VALUES "
                 "(:e, 'tw:2382', 0.45, 1, 'low', 1, '測試路徑', 'v0', :now) RETURNING id"
             ),
-            {"e": event_id, "now": now},
+            {"e": event_id, "now": "2026-12-01 00:00:00.000000"},
         ).scalar_one()
 
         with pytest.raises(DBAPIError, match="append-only"):
@@ -112,13 +115,91 @@ def test_impacts_are_immutable(migrated_engine: Engine):
         trans.rollback()
 
 
+def test_relations_trigger_locks_every_column(migrated_engine: Engine):
+    """relations 加了欄位卻沒更新觸發器時，這個測試會失敗。"""
+    columns = {c["name"] for c in inspect(migrated_engine).get_columns("relations")}
+    with migrated_engine.connect() as conn:
+        trigger_sql = conn.execute(
+            text("SELECT sql FROM sqlite_master WHERE name = 'relations_only_close_valid_to'")
+        ).scalar_one()
+    missing = [c for c in columns - {"valid_to"} if f"NEW.{c} IS NOT OLD.{c}" not in trigger_sql]
+    assert missing == []
+
+
+def test_timestamps_round_trip_as_utc(migrated_engine: Engine):
+    taipei = datetime(2026, 12, 1, 21, 30, tzinfo=TAIPEI)
+    with Session(migrated_engine) as session:
+        session.add(
+            Article(source="test", url="https://example.com/tz", title="t", first_seen_at=taipei)
+        )
+        session.flush()
+        stored = session.execute(
+            text("SELECT first_seen_at FROM articles WHERE url = 'https://example.com/tz'")
+        ).scalar_one()
+        assert stored == "2026-12-01 13:30:00.000000"
+
+        article = session.query(Article).filter_by(url="https://example.com/tz").one()
+        session.expire(article)
+        assert article.first_seen_at == taipei
+        assert article.first_seen_at.tzinfo is UTC
+
+        # 預設值（created_at 等）與應用層寫入的格式一致，字串比較才等於時間比較
+        default_now = session.execute(
+            text("SELECT strftime('%Y-%m-%d %H:%M:%f000', 'now')")
+        ).scalar_one()
+        assert len(default_now) == len(stored)
+        session.rollback()
+
+
+def test_naive_datetime_is_rejected(migrated_engine: Engine):
+    with Session(migrated_engine) as session:
+        session.add(
+            Article(
+                source="test",
+                url="https://example.com/naive",
+                title="t",
+                first_seen_at=datetime(2026, 12, 1, 13, 30),  # noqa: DTZ001
+            )
+        )
+        with pytest.raises(Exception, match="必須帶時區"):
+            session.flush()
+        session.rollback()
+
+
+def test_foreign_keys_are_enforced(migrated_engine: Engine):
+    with Session(migrated_engine) as session:
+        session.add(
+            Relation(
+                from_id="NOPE",
+                to_id="NOPE",
+                relation_type="supplier",
+                direction=1,
+                weight=1,
+                source_note="x",
+                verified_at=date(2026, 1, 1),
+                valid_from=date(2026, 1, 1),
+            )
+        )
+        with pytest.raises(IntegrityError, match="FOREIGN KEY"):
+            session.flush()
+        session.rollback()
+
+
+def test_connection_pragmas(migrated_engine: Engine):
+    with migrated_engine.connect() as conn:
+        assert conn.exec_driver_sql("PRAGMA journal_mode").scalar_one() == "wal"
+        assert conn.exec_driver_sql("PRAGMA foreign_keys").scalar_one() == 1
+        assert conn.exec_driver_sql("PRAGMA busy_timeout").scalar_one() > 0
+
+
 def test_downgrade_and_upgrade_round_trip(migrated_engine: Engine, alembic_config):
     command.downgrade(alembic_config, "base")
     with migrated_engine.connect() as conn:
         remaining = conn.execute(
             text(
-                "SELECT count(*) FROM pg_tables "
-                "WHERE schemaname = 'public' AND tablename <> 'alembic_version'"
+                "SELECT count(*) FROM sqlite_master "
+                "WHERE type IN ('table', 'trigger') "
+                "AND name NOT IN ('alembic_version') AND name NOT LIKE 'sqlite_%'"
             )
         ).scalar_one()
     assert remaining == 0

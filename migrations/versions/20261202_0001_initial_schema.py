@@ -1,4 +1,4 @@
-"""初始資料表（spec v0.4「資料庫結構」）
+"""初始資料表（spec v0.5「資料庫結構」，SQLite）
 
 Revision ID: 0001
 Revises:
@@ -9,7 +9,6 @@ from collections.abc import Sequence
 
 import sqlalchemy as sa
 from alembic import op
-from sqlalchemy.dialects import postgresql
 
 revision: str = "0001"
 down_revision: str | None = None
@@ -19,41 +18,55 @@ depends_on: str | Sequence[str] | None = None
 # 只新增、不修改的表：任何 UPDATE／DELETE 都拒絕
 APPEND_ONLY_TABLES = ("impacts", "factor_exposures")
 
-APPEND_ONLY_FN = """
-CREATE FUNCTION reject_modification() RETURNS trigger AS $$
-BEGIN
-    RAISE EXCEPTION 'append-only: % 只能新增，不能 %', TG_TABLE_NAME, TG_OP;
-END;
-$$ LANGUAGE plpgsql;
-"""
+# relations：唯一允許的修改是把 valid_to 從空值填上（關閉舊邊）。
+# SQLite 觸發器無法動態比對整列，除了 valid_to 以外的欄位逐一列出；
+# 之後替 relations 加欄位時，新的 migration 要重建這個觸發器並補上新欄位
+# （tests/test_migrations.py 會檢查有沒有漏）。
+RELATIONS_LOCKED_COLUMNS = (
+    "id",
+    "from_id",
+    "to_id",
+    "relation_type",
+    "direction",
+    "weight",
+    "exposure",
+    "source_note",
+    "verified_at",
+    "valid_from",
+    "created_at",
+)
 
-# relations：唯一允許的修改是把 valid_to 從空值填上（關閉舊邊）
-RELATIONS_FN = """
-CREATE FUNCTION relations_only_close_valid_to() RETURNS trigger AS $$
-BEGIN
-    IF TG_OP = 'DELETE' THEN
-        RAISE EXCEPTION 'append-only: relations 不能刪除，請填 valid_to 關閉舊邊';
-    END IF;
-    IF OLD.valid_to IS NOT NULL
-       OR NEW.valid_to IS NULL
-       OR (to_jsonb(NEW) - 'valid_to') IS DISTINCT FROM (to_jsonb(OLD) - 'valid_to') THEN
-        RAISE EXCEPTION 'append-only: relations 只能把 valid_to 從空值填上，其他修改請新增一筆';
-    END IF;
-    RETURN NEW;
-END;
-$$ LANGUAGE plpgsql;
-"""
+
+def _create_triggers() -> None:
+    for table in APPEND_ONLY_TABLES:
+        for op_name in ("UPDATE", "DELETE"):
+            op.execute(
+                f"CREATE TRIGGER {table}_no_{op_name.lower()} BEFORE {op_name} ON {table} "
+                f"BEGIN SELECT RAISE(ABORT, 'append-only: {table} 只能新增，不能 {op_name}'); END"
+            )
+
+    op.execute(
+        "CREATE TRIGGER relations_no_delete BEFORE DELETE ON relations "
+        "BEGIN SELECT RAISE(ABORT, 'append-only: relations 不能刪除，請填 valid_to 關閉舊邊'); END"
+    )
+    changed = " OR ".join(f"NEW.{c} IS NOT OLD.{c}" for c in RELATIONS_LOCKED_COLUMNS)
+    op.execute(
+        "CREATE TRIGGER relations_only_close_valid_to BEFORE UPDATE ON relations "
+        f"WHEN OLD.valid_to IS NOT NULL OR NEW.valid_to IS NULL OR {changed} "
+        "BEGIN SELECT RAISE(ABORT, "
+        "'append-only: relations 只能把 valid_to 從空值填上，其他修改請新增一筆'); END"
+    )
 
 
 def upgrade() -> None:
     op.create_table(
         "articles",
-        sa.Column("id", sa.BigInteger(), sa.Identity(always=False), nullable=False),
+        sa.Column("id", sa.Integer(), nullable=False),
         sa.Column("source", sa.Text(), nullable=False),
         sa.Column("url", sa.Text(), nullable=False),
         sa.Column("title", sa.Text(), nullable=False),
-        sa.Column("published_at", sa.DateTime(timezone=True), nullable=True),
-        sa.Column("first_seen_at", sa.DateTime(timezone=True), nullable=False),
+        sa.Column("published_at", sa.DateTime(), nullable=True),
+        sa.Column("first_seen_at", sa.DateTime(), nullable=False),
         sa.Column("lang", sa.Text(), nullable=True),
         sa.Column("body_hash", sa.Text(), nullable=True),
         sa.Column("ingest_mode", sa.Text(), server_default="live", nullable=False),
@@ -63,12 +76,18 @@ def upgrade() -> None:
         sa.PrimaryKeyConstraint("id", name=op.f("pk_articles")),
         sa.UniqueConstraint("url", name=op.f("uq_articles_url")),
     )
+    with op.batch_alter_table("articles", schema=None) as batch_op:
+        batch_op.create_index(batch_op.f("ix_articles_body_hash"), ["body_hash"], unique=False)
+        batch_op.create_index(
+            batch_op.f("ix_articles_first_seen_at"), ["first_seen_at"], unique=False
+        )
+
     op.create_table(
         "entities",
         sa.Column("id", sa.Text(), nullable=False),
         sa.Column("type", sa.Text(), nullable=False),
         sa.Column("name", sa.Text(), nullable=False),
-        sa.Column("aliases", postgresql.ARRAY(sa.Text()), server_default="{}", nullable=False),
+        sa.Column("aliases", sa.JSON(), server_default="[]", nullable=False),
         sa.Column("us_ticker", sa.Text(), nullable=True),
         sa.Column("tw_code", sa.Text(), nullable=True),
         sa.CheckConstraint(
@@ -96,10 +115,13 @@ def upgrade() -> None:
         ),
         sa.PrimaryKeyConstraint("id", name=op.f("pk_assets")),
     )
+    with op.batch_alter_table("assets", schema=None) as batch_op:
+        batch_op.create_index(batch_op.f("ix_assets_entity_id"), ["entity_id"], unique=False)
+
     op.create_table(
         "calendar_events",
-        sa.Column("id", sa.BigInteger(), sa.Identity(always=False), nullable=False),
-        sa.Column("scheduled_at", sa.DateTime(timezone=True), nullable=False),
+        sa.Column("id", sa.Integer(), nullable=False),
+        sa.Column("scheduled_at", sa.DateTime(), nullable=False),
         sa.Column("kind", sa.Text(), nullable=False),
         sa.Column("entity_id", sa.Text(), nullable=True),
         sa.Column("indicator", sa.Text(), nullable=False),
@@ -108,7 +130,7 @@ def upgrade() -> None:
         sa.Column("previous", sa.Double(), nullable=True),
         sa.Column("actual", sa.Double(), nullable=True),
         sa.Column("actual_source", sa.Text(), nullable=True),
-        sa.Column("released_at", sa.DateTime(timezone=True), nullable=True),
+        sa.Column("released_at", sa.DateTime(), nullable=True),
         sa.CheckConstraint(
             "kind IN ('data', 'central_bank', 'earnings')", name=op.f("ck_calendar_events_kind")
         ),
@@ -118,9 +140,14 @@ def upgrade() -> None:
         sa.PrimaryKeyConstraint("id", name=op.f("pk_calendar_events")),
         sa.UniqueConstraint("indicator", "scheduled_at", name="uq_calendar_events_indicator_time"),
     )
+    with op.batch_alter_table("calendar_events", schema=None) as batch_op:
+        batch_op.create_index(
+            batch_op.f("ix_calendar_events_scheduled_at"), ["scheduled_at"], unique=False
+        )
+
     op.create_table(
         "relations",
-        sa.Column("id", sa.BigInteger(), sa.Identity(always=False), nullable=False),
+        sa.Column("id", sa.Integer(), nullable=False),
         sa.Column("from_id", sa.Text(), nullable=False),
         sa.Column("to_id", sa.Text(), nullable=False),
         sa.Column("relation_type", sa.Text(), nullable=False),
@@ -133,8 +160,8 @@ def upgrade() -> None:
         sa.Column("valid_to", sa.Date(), nullable=True),
         sa.Column(
             "created_at",
-            sa.DateTime(timezone=True),
-            server_default=sa.text("now()"),
+            sa.DateTime(),
+            server_default=sa.text("(strftime('%Y-%m-%d %H:%M:%f000', 'now'))"),
             nullable=False,
         ),
         sa.CheckConstraint(
@@ -156,18 +183,23 @@ def upgrade() -> None:
         ),
         sa.PrimaryKeyConstraint("id", name=op.f("pk_relations")),
     )
+    with op.batch_alter_table("relations", schema=None) as batch_op:
+        batch_op.create_index(
+            "ix_relations_from_valid", ["from_id", "valid_from", "valid_to"], unique=False
+        )
+
     op.create_table(
         "calendar_scenarios",
-        sa.Column("id", sa.BigInteger(), sa.Identity(always=False), nullable=False),
-        sa.Column("calendar_event_id", sa.BigInteger(), nullable=False),
+        sa.Column("id", sa.Integer(), nullable=False),
+        sa.Column("calendar_event_id", sa.Integer(), nullable=False),
         sa.Column("scenario", sa.Text(), nullable=False),
         sa.Column("asset_id", sa.Text(), nullable=False),
         sa.Column("score", sa.Double(), nullable=False),
         sa.Column("path_explain", sa.Text(), nullable=False),
         sa.Column(
             "computed_at",
-            sa.DateTime(timezone=True),
-            server_default=sa.text("now()"),
+            sa.DateTime(),
+            server_default=sa.text("(strftime('%Y-%m-%d %H:%M:%f000', 'now'))"),
             nullable=False,
         ),
         sa.CheckConstraint(
@@ -183,21 +215,28 @@ def upgrade() -> None:
         ),
         sa.PrimaryKeyConstraint("id", name=op.f("pk_calendar_scenarios")),
     )
+    with op.batch_alter_table("calendar_scenarios", schema=None) as batch_op:
+        batch_op.create_index(
+            batch_op.f("ix_calendar_scenarios_calendar_event_id"),
+            ["calendar_event_id"],
+            unique=False,
+        )
+
     op.create_table(
         "events",
-        sa.Column("id", sa.BigInteger(), sa.Identity(always=False), nullable=False),
+        sa.Column("id", sa.Integer(), nullable=False),
         sa.Column("event_type", sa.Text(), nullable=False),
         sa.Column("summary_zh", sa.Text(), nullable=False),
         sa.Column("surprise", sa.Double(), nullable=False),
         sa.Column("surprise_source", sa.Text(), nullable=False),
         sa.Column("novelty", sa.Double(), nullable=False),
         sa.Column("credibility", sa.Text(), nullable=False),
-        sa.Column("first_article_id", sa.BigInteger(), nullable=False),
-        sa.Column("calendar_event_id", sa.BigInteger(), nullable=True),
+        sa.Column("first_article_id", sa.Integer(), nullable=False),
+        sa.Column("calendar_event_id", sa.Integer(), nullable=True),
         sa.Column(
             "created_at",
-            sa.DateTime(timezone=True),
-            server_default=sa.text("now()"),
+            sa.DateTime(),
+            server_default=sa.text("(strftime('%Y-%m-%d %H:%M:%f000', 'now'))"),
             nullable=False,
         ),
         sa.CheckConstraint("credibility IN ('A', 'B', 'C')", name=op.f("ck_events_credibility")),
@@ -223,7 +262,7 @@ def upgrade() -> None:
     )
     op.create_table(
         "factor_exposures",
-        sa.Column("id", sa.BigInteger(), sa.Identity(always=False), nullable=False),
+        sa.Column("id", sa.Integer(), nullable=False),
         sa.Column("asset_id", sa.Text(), nullable=False),
         sa.Column("regressor_id", sa.Text(), nullable=False),
         sa.Column("model", sa.Text(), nullable=False),
@@ -235,8 +274,8 @@ def upgrade() -> None:
         sa.Column("window_end", sa.Date(), nullable=False),
         sa.Column(
             "estimated_at",
-            sa.DateTime(timezone=True),
-            server_default=sa.text("now()"),
+            sa.DateTime(),
+            server_default=sa.text("(strftime('%Y-%m-%d %H:%M:%f000', 'now'))"),
             nullable=False,
         ),
         sa.CheckConstraint(
@@ -255,10 +294,10 @@ def upgrade() -> None:
     )
     op.create_table(
         "overnight_snapshots",
-        sa.Column("taken_at", sa.DateTime(timezone=True), nullable=False),
+        sa.Column("taken_at", sa.DateTime(), nullable=False),
         sa.Column("asset_id", sa.Text(), nullable=False),
         sa.Column("last_price", sa.Double(), nullable=False),
-        sa.Column("last_trade_at", sa.DateTime(timezone=True), nullable=True),
+        sa.Column("last_trade_at", sa.DateTime(), nullable=True),
         sa.Column("ref_close", sa.Double(), nullable=True),
         sa.ForeignKeyConstraint(
             ["asset_id"], ["assets.id"], name=op.f("fk_overnight_snapshots_asset_id_assets")
@@ -282,8 +321,8 @@ def upgrade() -> None:
     )
     op.create_table(
         "event_articles",
-        sa.Column("event_id", sa.BigInteger(), nullable=False),
-        sa.Column("article_id", sa.BigInteger(), nullable=False),
+        sa.Column("event_id", sa.Integer(), nullable=False),
+        sa.Column("article_id", sa.Integer(), nullable=False),
         sa.ForeignKeyConstraint(
             ["article_id"], ["articles.id"], name=op.f("fk_event_articles_article_id_articles")
         ),
@@ -294,7 +333,7 @@ def upgrade() -> None:
     )
     op.create_table(
         "event_factors",
-        sa.Column("event_id", sa.BigInteger(), nullable=False),
+        sa.Column("event_id", sa.Integer(), nullable=False),
         sa.Column("factor_id", sa.Text(), nullable=False),
         sa.Column("direction", sa.SmallInteger(), nullable=False),
         sa.CheckConstraint("direction IN (-1, 1)", name=op.f("ck_event_factors_direction_sign")),
@@ -308,8 +347,8 @@ def upgrade() -> None:
     )
     op.create_table(
         "impacts",
-        sa.Column("id", sa.BigInteger(), sa.Identity(always=False), nullable=False),
-        sa.Column("event_id", sa.BigInteger(), nullable=False),
+        sa.Column("id", sa.Integer(), nullable=False),
+        sa.Column("event_id", sa.Integer(), nullable=False),
         sa.Column("asset_id", sa.Text(), nullable=False),
         sa.Column("score", sa.Double(), nullable=False),
         sa.Column("direction", sa.SmallInteger(), nullable=False),
@@ -317,11 +356,11 @@ def upgrade() -> None:
         sa.Column("horizon", sa.SmallInteger(), nullable=False),
         sa.Column("path_explain", sa.Text(), nullable=False),
         sa.Column("model_version", sa.Text(), nullable=False),
-        sa.Column("graph_as_of", sa.DateTime(timezone=True), nullable=False),
+        sa.Column("graph_as_of", sa.DateTime(), nullable=False),
         sa.Column(
             "created_at",
-            sa.DateTime(timezone=True),
-            server_default=sa.text("now()"),
+            sa.DateTime(),
+            server_default=sa.text("(strftime('%Y-%m-%d %H:%M:%f000', 'now'))"),
             nullable=False,
         ),
         sa.CheckConstraint(
@@ -337,16 +376,20 @@ def upgrade() -> None:
         ),
         sa.PrimaryKeyConstraint("id", name=op.f("pk_impacts")),
     )
+    with op.batch_alter_table("impacts", schema=None) as batch_op:
+        batch_op.create_index(batch_op.f("ix_impacts_asset_id"), ["asset_id"], unique=False)
+        batch_op.create_index(batch_op.f("ix_impacts_event_id"), ["event_id"], unique=False)
+
     op.create_table(
         "reviews",
-        sa.Column("id", sa.BigInteger(), sa.Identity(always=False), nullable=False),
-        sa.Column("impact_id", sa.BigInteger(), nullable=False),
+        sa.Column("id", sa.Integer(), nullable=False),
+        sa.Column("impact_id", sa.Integer(), nullable=False),
         sa.Column("verdict", sa.Text(), nullable=False),
         sa.Column("note", sa.Text(), nullable=True),
         sa.Column(
             "created_at",
-            sa.DateTime(timezone=True),
-            server_default=sa.text("now()"),
+            sa.DateTime(),
+            server_default=sa.text("(strftime('%Y-%m-%d %H:%M:%f000', 'now'))"),
             nullable=False,
         ),
         sa.CheckConstraint("verdict IN ('agree', 'disagree')", name=op.f("ck_reviews_verdict")),
@@ -355,40 +398,21 @@ def upgrade() -> None:
         ),
         sa.PrimaryKeyConstraint("id", name=op.f("pk_reviews")),
     )
-    op.create_index(op.f("ix_articles_first_seen_at"), "articles", ["first_seen_at"], unique=False)
-    op.create_index(op.f("ix_articles_body_hash"), "articles", ["body_hash"], unique=False)
-    op.create_index(op.f("ix_assets_entity_id"), "assets", ["entity_id"], unique=False)
-    op.create_index(
-        op.f("ix_calendar_events_scheduled_at"), "calendar_events", ["scheduled_at"], unique=False
-    )
-    op.create_index(
-        "ix_relations_from_valid", "relations", ["from_id", "valid_from", "valid_to"], unique=False
-    )
-    op.create_index(
-        op.f("ix_calendar_scenarios_calendar_event_id"),
-        "calendar_scenarios",
-        ["calendar_event_id"],
-        unique=False,
-    )
-    op.create_index(op.f("ix_impacts_event_id"), "impacts", ["event_id"], unique=False)
-    op.create_index(op.f("ix_impacts_asset_id"), "impacts", ["asset_id"], unique=False)
-    op.create_index(op.f("ix_reviews_impact_id"), "reviews", ["impact_id"], unique=False)
+    with op.batch_alter_table("reviews", schema=None) as batch_op:
+        batch_op.create_index(batch_op.f("ix_reviews_impact_id"), ["impact_id"], unique=False)
 
-    op.execute(APPEND_ONLY_FN)
-    for table in APPEND_ONLY_TABLES:
-        op.execute(
-            f"CREATE TRIGGER {table}_append_only BEFORE UPDATE OR DELETE ON {table} "
-            "FOR EACH ROW EXECUTE FUNCTION reject_modification()"
-        )
-    op.execute(RELATIONS_FN)
-    op.execute(
-        "CREATE TRIGGER relations_append_only BEFORE UPDATE OR DELETE ON relations "
-        "FOR EACH ROW EXECUTE FUNCTION relations_only_close_valid_to()"
-    )
+    _create_triggers()
 
 
 def downgrade() -> None:
+    with op.batch_alter_table("reviews", schema=None) as batch_op:
+        batch_op.drop_index(batch_op.f("ix_reviews_impact_id"))
+
     op.drop_table("reviews")
+    with op.batch_alter_table("impacts", schema=None) as batch_op:
+        batch_op.drop_index(batch_op.f("ix_impacts_event_id"))
+        batch_op.drop_index(batch_op.f("ix_impacts_asset_id"))
+
     op.drop_table("impacts")
     op.drop_table("event_factors")
     op.drop_table("event_articles")
@@ -396,12 +420,25 @@ def downgrade() -> None:
     op.drop_table("overnight_snapshots")
     op.drop_table("factor_exposures")
     op.drop_table("events")
+    with op.batch_alter_table("calendar_scenarios", schema=None) as batch_op:
+        batch_op.drop_index(batch_op.f("ix_calendar_scenarios_calendar_event_id"))
+
     op.drop_table("calendar_scenarios")
+    with op.batch_alter_table("relations", schema=None) as batch_op:
+        batch_op.drop_index("ix_relations_from_valid")
+
     op.drop_table("relations")
+    with op.batch_alter_table("calendar_events", schema=None) as batch_op:
+        batch_op.drop_index(batch_op.f("ix_calendar_events_scheduled_at"))
+
     op.drop_table("calendar_events")
+    with op.batch_alter_table("assets", schema=None) as batch_op:
+        batch_op.drop_index(batch_op.f("ix_assets_entity_id"))
+
     op.drop_table("assets")
     op.drop_table("entities")
-    op.drop_table("articles")
+    with op.batch_alter_table("articles", schema=None) as batch_op:
+        batch_op.drop_index(batch_op.f("ix_articles_first_seen_at"))
+        batch_op.drop_index(batch_op.f("ix_articles_body_hash"))
 
-    op.execute("DROP FUNCTION IF EXISTS relations_only_close_valid_to()")
-    op.execute("DROP FUNCTION IF EXISTS reject_modification()")
+    op.drop_table("articles")

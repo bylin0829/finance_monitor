@@ -1,45 +1,32 @@
 # Windows 開發環境安裝
 
-只需要安裝一次。指令都在 PowerShell 執行。
+只需要做一次。指令都在 PowerShell 執行。
 
-## 1. 安裝 PostgreSQL 17
+資料庫用 SQLite，是專案裡的一個檔案（預設 `data/finance_monitor.db`），不需要另外安裝資料庫服務。
 
-```powershell
-winget install --id PostgreSQL.PostgreSQL.17 --interactive
-```
-
-`--interactive` 會開啟安裝精靈：
-
-- 設定超級使用者 `postgres` 的密碼，記下來，第 2 步要用。
-- 埠號維持 5432。
-- 最後的 Stack Builder 不需要，取消勾選。
-
-裝好後 PostgreSQL 以 Windows 服務常駐，開機自動啟動，不必手動開。
-
-## 2. 建立專案用的帳號與資料庫
-
-```powershell
-$psql = "C:\Program Files\PostgreSQL\17\bin\psql.exe"
-& $psql -U postgres -c "CREATE ROLE fm LOGIN PASSWORD 'fm' CREATEDB;"
-& $psql -U postgres -c "CREATE DATABASE finance_monitor OWNER fm;"
-```
-
-每行都會要求輸入 `postgres` 的密碼。`fm` 帳號需要 CREATEDB 權限，因為測試會自己清空重建測試資料庫（`finance_monitor_test`）。
-
-## 3. 設定專案並建立資料表
+## 1. 設定專案並建立資料表
 
 在專案根目錄：
 
 ```powershell
-Copy-Item .env.example .env        # 已經有 .env 就略過
+Copy-Item .env.example .env        # 已經有 .env 就略過；資料庫位置用預設值就不必改
 uv sync
-uv run alembic upgrade head
-uv run finance-monitor db-check    # 應顯示 PostgreSQL 版本與 migration 版本 0001
-uv run pytest                      # 包含資料庫測試，應全部通過
+uv run alembic upgrade head        # 第一次執行會建立 data/finance_monitor.db
+uv run finance-monitor db-check    # 應顯示資料庫檔案、SQLite 版本（journal_mode=wal）與 migration 版本 0001
+uv run pytest                      # 包含資料庫測試（用暫存檔，不影響正式資料），應全部通過
+```
+
+## 備份
+
+先停掉排程與網站，再複製 `data/` 整個資料夾。執行中複製可能拿到不完整的檔案；需要在執行中備份時，用：
+
+```powershell
+uv run python -c "import sqlite3; sqlite3.connect('data/finance_monitor.db').backup(sqlite3.connect('backup.db'))"
 ```
 
 ## 常見問題
 
-- **`password authentication failed for user "fm"`**：第 2 步沒有執行成功，或 `.env` 的 `DATABASE_URL` 密碼和第 2 步設的不同。
-- **`connection refused`**：PostgreSQL 服務沒有啟動。到「服務」找 `postgresql-x64-17`，設為自動並啟動。
-- **時區**：Windows 版 PostgreSQL 預設用本機時區（台北），但程式連線時固定設成 UTC，存入的時間不受影響。
+- **`database is locked`**：另一個程序寫入太久，超過 30 秒的等鎖時間。通常是大量回補沒有分批 commit。
+- **`data/` 旁邊多了 `-wal`、`-shm` 檔**：WAL 模式的正常檔案，不要刪除；備份時要和 `.db` 一起複製（或用上面的 backup 指令）。
+- **時區**：資料庫裡的時間一律是 UTC。寫入沒有時區的 `datetime` 會直接報錯，避免把台北時間誤當 UTC。
+- **舊的 `.env` 還是 PostgreSQL 網址**：把 `DATABASE_URL` 那行刪掉（用預設位置），或改成 `sqlite:///` 開頭的路徑，否則程式會拒絕啟動。

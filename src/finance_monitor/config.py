@@ -1,6 +1,10 @@
 from functools import lru_cache
+from pathlib import Path
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+ROOT = Path(__file__).resolve().parents[2]
+DEFAULT_DATABASE_URL = f"sqlite:///{(ROOT / 'data' / 'finance_monitor.db').as_posix()}"
 
 
 class Settings(BaseSettings):
@@ -8,9 +12,8 @@ class Settings(BaseSettings):
 
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
 
-    database_url: str = "postgresql+psycopg://fm:fm@localhost:5432/finance_monitor"
-    # 資料庫測試用，測試開始時會被清空重建
-    test_database_url: str | None = None
+    # SQLite 檔案；預設放在專案根目錄的 data/，不進版控
+    database_url: str = DEFAULT_DATABASE_URL
     fred_api_key: str | None = None
     finmind_token: str | None = None
     log_level: str = "INFO"

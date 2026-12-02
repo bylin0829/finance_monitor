@@ -4,31 +4,18 @@ from pathlib import Path
 import pytest
 from alembic import command
 from alembic.config import Config
-from sqlalchemy import Engine, create_engine, text
-from sqlalchemy.engine import make_url
+from sqlalchemy import Engine
 
-from finance_monitor.config import get_settings
+from finance_monitor.db.session import make_engine
 
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def _recreate_database(url: str) -> None:
-    target = make_url(url)
-    admin = create_engine(target.set(database="postgres"), isolation_level="AUTOCOMMIT")
-    with admin.connect() as conn:
-        conn.execute(text(f'DROP DATABASE IF EXISTS "{target.database}" WITH (FORCE)'))
-        conn.execute(text(f'CREATE DATABASE "{target.database}"'))
-    admin.dispose()
-
-
 @pytest.fixture(scope="session")
-def test_db_url() -> str:
-    url = get_settings().test_database_url
-    if not url:
-        pytest.skip("未設定 TEST_DATABASE_URL")
-    if make_url(url).database == make_url(get_settings().database_url).database:
-        pytest.fail("TEST_DATABASE_URL 不能和 DATABASE_URL 指向同一個資料庫")
-    return url
+def test_db_url(tmp_path_factory: pytest.TempPathFactory) -> str:
+    """每次測試用暫存目錄裡的新 SQLite 檔，不會碰到正式資料庫。"""
+    path = tmp_path_factory.mktemp("db") / "test.db"
+    return f"sqlite:///{path.as_posix()}"
 
 
 @pytest.fixture(scope="session")
@@ -41,9 +28,8 @@ def alembic_config(test_db_url: str) -> Config:
 
 @pytest.fixture(scope="session")
 def migrated_engine(test_db_url: str, alembic_config: Config) -> Iterator[Engine]:
-    """清空測試資料庫並升級到最新 migration。"""
-    _recreate_database(test_db_url)
+    """升級到最新 migration 的測試資料庫。"""
     command.upgrade(alembic_config, "head")
-    engine = create_engine(test_db_url)
+    engine = make_engine(test_db_url)
     yield engine
     engine.dispose()

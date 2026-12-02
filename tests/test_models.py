@@ -1,4 +1,8 @@
+from sqlalchemy import DateTime
+from sqlalchemy.types import TypeDecorator
+
 from finance_monitor.db.models import Base
+from finance_monitor.db.types import UTCDateTime
 
 # spec「資料庫結構」一節列出的資料表
 SPEC_TABLES = {
@@ -33,5 +37,7 @@ def test_impacts_target_assets_not_tw_code():
 def test_all_timestamps_are_timezone_aware():
     for table in Base.metadata.tables.values():
         for column in table.columns:
-            if column.type.__class__.__name__ == "DateTime":
-                assert column.type.timezone, f"{table.name}.{column.name} 必須是 timestamptz"
+            if isinstance(column.type, DateTime | TypeDecorator):
+                assert isinstance(column.type, UTCDateTime), (
+                    f"{table.name}.{column.name} 必須用 UTCDateTime"
+                )

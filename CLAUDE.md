@@ -6,18 +6,18 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 設計規格在 [docs/spec.md](docs/spec.md)，是唯一的依據：實作前先讀相關章節，實作與規格不一致時，先問使用者要改哪一邊。目前進行到里程碑 1（資料基礎）。
 
-只在 Windows 本機執行，不用 Docker。技術選型：Python 3.12（uv 管理）+ APScheduler 做擷取與排程；原生安裝的 PostgreSQL 17，不裝擴充套件（不要引入 TimescaleDB、pgvector 或其他需要編譯的擴充）；SQLAlchemy 2 + Alembic；Claude API 做事件抽取；FastAPI 後端；Next.js 前端（尚未建立）。第一次安裝見 [docs/setup-windows.md](docs/setup-windows.md)。
+只在 Windows 本機執行，不用 Docker。技術選型：Python 3.12（uv 管理）+ APScheduler 做擷取與排程；SQLite（WAL 模式，檔案在 `data/`，不需要安裝資料庫服務；不要引入需要編譯的擴充）；SQLAlchemy 2 + Alembic；Claude API 做事件抽取；FastAPI 後端；Next.js 前端（尚未建立）。第一次安裝見 [docs/setup-windows.md](docs/setup-windows.md)。
 
 ## 常用指令
 
 ```sh
-cp .env.example .env               # 第一次：建立設定檔（PostgreSQL 安裝見 docs/setup-windows.md）
+cp .env.example .env               # 第一次：建立設定檔（可不改，預設資料庫是 data/finance_monitor.db）
 uv sync                            # 安裝相依套件
 uv run alembic upgrade head        # 套用 migration
-uv run finance-monitor db-check    # 確認連線、PostgreSQL 與 migration 版本
+uv run finance-monitor db-check    # 確認資料庫檔案、SQLite 版本與 migration 版本
 uv run finance-monitor scheduler   # 啟動排程
 
-uv run pytest                                          # 全部測試；沒設 TEST_DATABASE_URL 時資料庫測試會略過
+uv run pytest                                          # 全部測試；資料庫測試自動用暫存目錄的 SQLite 檔
 uv run pytest tests/test_migrations.py::test_impacts_are_immutable   # 單一測試
 uv run pytest -m "not db"                              # 只跑不需要資料庫的測試
 uv run ruff format . && uv run ruff check .            # 格式與 lint
@@ -32,8 +32,12 @@ uv run alembic revision --autogenerate -m "說明"        # 改 models.py 後產
 - `alembic.ini` 只能用 ASCII：Alembic 在中文版 Windows 用 cp950 讀它，放中文會出錯。
 - `src/finance_monitor/scheduler.py`：排程工作在 `JOBS` 註冊；排程時區一律 UTC。
 - `src/finance_monitor/clock.py`：時間工具。存入資料庫的時間一律帶時區並轉成 UTC，`to_utc` 會拒絕沒有時區的時間；ruff 的 DTZ 規則也會擋下 naive datetime。
-- 資料庫連線固定 `timezone=UTC`（見 `db/session.py`）。
-- 測試：`tests/conftest.py` 的 `migrated_engine` 會清空重建 `TEST_DATABASE_URL` 指向的資料庫，並拒絕和 `DATABASE_URL` 同名。
+- 資料庫是 SQLite，連線一律經過 `db/session.py` 的 `make_engine`（Alembic 與測試也是）：它打開外鍵檢查、WAL、等鎖時間，並讓 SAVEPOINT 與交易內 DDL 正常運作。不要直接 `create_engine`。
+- SQLite 的型別約定（見 `models.py` 開頭）：時間欄位一律用 `db/types.py` 的 `UTCDateTime`（存 UTC 字串、拒絕 naive datetime）；主鍵用 `Integer`（`BigInteger` 不會自動編號）；清單用 `JSON`。
+- SQLite 改表要用 Alembic batch 模式（`env.py` 已開 `render_as_batch`）。batch 模式會重建表，重建後原本的觸發器會消失，改到只新增的表時要在 migration 裡重建觸發器。
+- `relations` 的觸發器逐欄列出「不能改的欄位」；替 `relations` 加欄位時要重建觸發器，`test_relations_trigger_locks_every_column` 會檢查。
+- SQLite 同一時間只有一個寫入者：寫入交易要短，大量回補分批 commit。
+- 測試：`tests/conftest.py` 的 `migrated_engine` 在 pytest 暫存目錄建新的 SQLite 檔並升級到最新 migration，不會碰到正式資料庫。
 
 ## 架構上不能違反的原則
 

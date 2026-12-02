@@ -1,29 +1,34 @@
 """資料表定義，對應 spec「資料庫結構」一節。
 
-只新增、不修改的表（impacts、factor_exposures）與只能補 valid_to 的 relations，
-由 migration 裡的資料庫觸發器強制，不只靠程式自律。
+資料庫是 SQLite。只新增、不修改的表（impacts、factor_exposures）與只能補 valid_to 的
+relations，由 migration 裡的資料庫觸發器強制，不只靠程式自律。
+
+SQLite 的型別約定：
+- 時間一律用 UTCDateTime（存 UTC，拒絕沒有時區的時間）。
+- 主鍵用 Integer：SQLite 只有 INTEGER PRIMARY KEY 會自動編號，BIGINT 不會（值仍是 64 位元）。
+- 清單用 JSON（SQLite 沒有陣列型別）。
 """
 
 import datetime as dt
 from datetime import date, datetime
 
 from sqlalchemy import (
-    BigInteger,
+    JSON,
     CheckConstraint,
     Date,
-    DateTime,
     Double,
     ForeignKey,
-    Identity,
     Index,
+    Integer,
     MetaData,
     SmallInteger,
     Text,
     UniqueConstraint,
-    func,
+    text,
 )
-from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+
+from finance_monitor.db.types import UTCDateTime
 
 NAMING_CONVENTION = {
     "ix": "ix_%(column_0_label)s",
@@ -60,8 +65,12 @@ class Base(DeclarativeBase):
     metadata = MetaData(naming_convention=NAMING_CONVENTION)
 
 
+# 和 UTCDateTime 寫入的格式一致（微秒 6 位），字串比較才會等於時間比較
+UTC_NOW_SQL = text("(strftime('%Y-%m-%d %H:%M:%f000', 'now'))")
+
+
 def _created_at() -> Mapped[datetime]:
-    return mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+    return mapped_column(UTCDateTime(), server_default=UTC_NOW_SQL, nullable=False)
 
 
 # ---------- 新聞與事件 ----------
@@ -73,12 +82,12 @@ class Article(Base):
     __tablename__ = "articles"
     __table_args__ = (_in("ingest_mode", INGEST_MODES, "ingest_mode"),)
 
-    id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
     source: Mapped[str] = mapped_column(Text)
     url: Mapped[str] = mapped_column(Text, unique=True)
     title: Mapped[str] = mapped_column(Text)
-    published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
-    first_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+    published_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
+    first_seen_at: Mapped[datetime] = mapped_column(UTCDateTime(), index=True)
     lang: Mapped[str | None] = mapped_column(Text)
     body_hash: Mapped[str | None] = mapped_column(Text, index=True)
     ingest_mode: Mapped[str] = mapped_column(Text, server_default="live")
@@ -93,8 +102,8 @@ class CalendarEvent(Base):
         UniqueConstraint("indicator", "scheduled_at", name="uq_calendar_events_indicator_time"),
     )
 
-    id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
-    scheduled_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    scheduled_at: Mapped[datetime] = mapped_column(UTCDateTime(), index=True)
     kind: Mapped[str] = mapped_column(Text)
     entity_id: Mapped[str | None] = mapped_column(ForeignKey("entities.id"))
     indicator: Mapped[str] = mapped_column(Text)
@@ -103,7 +112,7 @@ class CalendarEvent(Base):
     previous: Mapped[float | None] = mapped_column(Double)
     actual: Mapped[float | None] = mapped_column(Double)
     actual_source: Mapped[str | None] = mapped_column(Text)
-    released_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    released_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
 
 
 class Event(Base):
@@ -118,7 +127,7 @@ class Event(Base):
         CheckConstraint("novelty BETWEEN 0 AND 1", name="novelty_range"),
     )
 
-    id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
     event_type: Mapped[str] = mapped_column(Text)
     summary_zh: Mapped[str] = mapped_column(Text)
     surprise: Mapped[float] = mapped_column(Double)
@@ -160,7 +169,7 @@ class Entity(Base):
     id: Mapped[str] = mapped_column(Text, primary_key=True)
     type: Mapped[str] = mapped_column(Text)
     name: Mapped[str] = mapped_column(Text)
-    aliases: Mapped[list[str]] = mapped_column(ARRAY(Text), server_default="{}")
+    aliases: Mapped[list[str]] = mapped_column(JSON, server_default="[]")
     us_ticker: Mapped[str | None] = mapped_column(Text)
     tw_code: Mapped[str | None] = mapped_column(Text, unique=True)
 
@@ -177,7 +186,7 @@ class Relation(Base):
         Index("ix_relations_from_valid", "from_id", "valid_from", "valid_to"),
     )
 
-    id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
     from_id: Mapped[str] = mapped_column(ForeignKey("entities.id"))
     to_id: Mapped[str] = mapped_column(ForeignKey("entities.id"))
     relation_type: Mapped[str] = mapped_column(Text)
@@ -242,7 +251,7 @@ class FactorExposure(Base):
         ),
     )
 
-    id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
     asset_id: Mapped[str] = mapped_column(ForeignKey("assets.id"))
     regressor_id: Mapped[str] = mapped_column(ForeignKey("assets.id"))
     model: Mapped[str] = mapped_column(Text)
@@ -260,10 +269,10 @@ class OvernightSnapshot(Base):
 
     __tablename__ = "overnight_snapshots"
 
-    taken_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), primary_key=True)
+    taken_at: Mapped[datetime] = mapped_column(UTCDateTime(), primary_key=True)
     asset_id: Mapped[str] = mapped_column(ForeignKey("assets.id"), primary_key=True)
     last_price: Mapped[float] = mapped_column(Double)
-    last_trade_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_trade_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
     ref_close: Mapped[float | None] = mapped_column(Double)
 
 
@@ -276,7 +285,7 @@ class CalendarScenario(Base):
     __tablename__ = "calendar_scenarios"
     __table_args__ = (_in("scenario", SCENARIOS, "scenario"),)
 
-    id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
     calendar_event_id: Mapped[int] = mapped_column(ForeignKey("calendar_events.id"), index=True)
     scenario: Mapped[str] = mapped_column(Text)
     asset_id: Mapped[str] = mapped_column(ForeignKey("assets.id"))
@@ -295,7 +304,7 @@ class Impact(Base):
         CheckConstraint("horizon IN (1, 3, 5)", name="horizon_days"),
     )
 
-    id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
     event_id: Mapped[int] = mapped_column(ForeignKey("events.id"), index=True)
     asset_id: Mapped[str] = mapped_column(ForeignKey("assets.id"), index=True)
     score: Mapped[float] = mapped_column(Double)
@@ -304,7 +313,7 @@ class Impact(Base):
     horizon: Mapped[int] = mapped_column(SmallInteger)
     path_explain: Mapped[str] = mapped_column(Text)
     model_version: Mapped[str] = mapped_column(Text)
-    graph_as_of: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    graph_as_of: Mapped[datetime] = mapped_column(UTCDateTime())
     created_at: Mapped[datetime] = _created_at()
 
 
@@ -314,7 +323,7 @@ class Review(Base):
     __tablename__ = "reviews"
     __table_args__ = (_in("verdict", VERDICTS, "verdict"),)
 
-    id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
     impact_id: Mapped[int] = mapped_column(ForeignKey("impacts.id"), index=True)
     verdict: Mapped[str] = mapped_column(Text)
     note: Mapped[str | None] = mapped_column(Text)
