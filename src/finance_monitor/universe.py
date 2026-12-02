@@ -1,7 +1,10 @@
-"""股票池與台股指數：版控裡的 seeds/tw_universe.csv 是唯一來源，同步到 assets 表。
+"""要追蹤的標的：版控裡的兩份 CSV 是唯一來源，同步到 assets 表。
 
-股票池的變動要經過 git 才會生效（spec「已決定事項」2026-12-02）。CSV 由
-scripts/build_tw_universe.py 產生，之後可以手動修改。
+- seeds/tw_universe.csv：台股股票池與台股指數。由 scripts/build_tw_universe.py 產生，可手動修改。
+- seeds/market_assets.csv：因子代理指標與隔夜指標（美債、匯率、油價、VIX、
+  費半、滬深 300、SCFI、ADR），source／source_code 指定從哪裡抓。
+
+標的的變動要經過 git 才會生效（spec「已決定事項」2026-12-02）。
 """
 
 import csv
@@ -20,8 +23,10 @@ from finance_monitor.db.models import ASSET_TYPES, Asset
 log = logging.getLogger(__name__)
 
 UNIVERSE_CSV = ROOT / "seeds" / "tw_universe.csv"
+MARKET_ASSETS_CSV = ROOT / "seeds" / "market_assets.csv"
 ASSET_COLUMNS = ("id", "asset_type", "code", "name", "market", "timezone")
 TW_MARKETS = ("TWSE", "TPEx")
+MARKET_SOURCES = ("fred", "yahoo", "csindex", "cbc", "sse")
 
 
 @dataclass(frozen=True)
@@ -31,19 +36,16 @@ class SyncResult:
     not_in_csv: list[str]
 
 
-def read_universe(path: Path = UNIVERSE_CSV) -> list[dict[str, str]]:
-    """讀取並檢查 CSV。note 欄只給人看，不寫入資料庫。"""
+def _read_assets_csv(path: Path, required: tuple[str, ...]) -> list[dict[str, str]]:
     with path.open(encoding="utf-8", newline="") as f:
         rows = [{k: (v or "").strip() for k, v in row.items()} for row in csv.DictReader(f)]
     seen: set[str] = set()
     for i, row in enumerate(rows, start=2):
-        missing = [c for c in ASSET_COLUMNS if not row.get(c)]
+        missing = [c for c in required if not row.get(c)]
         if missing:
             raise ValueError(f"{path.name} 第 {i} 行缺少欄位：{missing}")
         if row["asset_type"] not in ASSET_TYPES:
             raise ValueError(f"{path.name} 第 {i} 行 asset_type 不合法：{row['asset_type']}")
-        if row["market"] not in TW_MARKETS:
-            raise ValueError(f"{path.name} 第 {i} 行 market 必須是 {TW_MARKETS}：{row['market']}")
         ZoneInfo(row["timezone"])  # 時區名稱錯誤時直接報錯
         if row["id"] in seen:
             raise ValueError(f"{path.name} 第 {i} 行 id 重複：{row['id']}")
@@ -51,31 +53,53 @@ def read_universe(path: Path = UNIVERSE_CSV) -> list[dict[str, str]]:
     return rows
 
 
-def sync_assets(session: Session, rows: list[dict[str, str]]) -> SyncResult:
-    """新增或更新 CSV 裡的標的。
+def read_universe(path: Path = UNIVERSE_CSV) -> list[dict[str, str]]:
+    """台股股票池與台股指數。note 欄只給人看，不寫入資料庫。"""
+    rows = _read_assets_csv(path, ASSET_COLUMNS)
+    for i, row in enumerate(rows, start=2):
+        if row["market"] not in TW_MARKETS:
+            raise ValueError(f"{path.name} 第 {i} 行 market 必須是 {TW_MARKETS}：{row['market']}")
+    return rows
 
-    CSV 沒有、資料庫有的台股標的只回報，不刪除（行情與判斷仍引用它）。
+
+def read_market_assets(path: Path = MARKET_ASSETS_CSV) -> list[dict[str, str]]:
+    """因子代理指標與隔夜指標。entity_id 可空白（例：ADR 的公司實體在建知識圖譜時才有）。"""
+    rows = _read_assets_csv(path, (*ASSET_COLUMNS, "source", "source_code"))
+    for i, row in enumerate(rows, start=2):
+        if row["source"] not in MARKET_SOURCES:
+            raise ValueError(
+                f"{path.name} 第 {i} 行 source 必須是 {MARKET_SOURCES}：{row['source']}"
+            )
+        if row["market"] in TW_MARKETS:
+            raise ValueError(f"{path.name} 第 {i} 行：台股行情由 tw_universe.csv 管理")
+    return rows
+
+
+def sync_assets(session: Session, rows: list[dict[str, str]]) -> SyncResult:
+    """新增或更新 rows 裡的標的。rows 要包含所有 CSV，才能正確回報「資料庫有、CSV 沒有」。
+
+    CSV 沒有、資料庫有的標的只回報，不刪除（行情與判斷仍引用它）。CSV 沒有 entity_id
+    欄時不動資料庫裡的 entity_id（台股公司實體在建知識圖譜時才填）。
     """
     existing = {a.id: a for a in session.scalars(select(Asset))}
     added, updated = [], []
     for row in rows:
-        values = {c: row[c] for c in ASSET_COLUMNS}
+        columns = ASSET_COLUMNS + (("entity_id",) if "entity_id" in row else ())
+        values = {c: row[c] or None for c in columns}
         current = existing.get(row["id"])
         if current is None:
             added.append(row["id"])
-        elif any(getattr(current, c) != values[c] for c in ASSET_COLUMNS):
+        elif any(getattr(current, c) != values[c] for c in columns):
             updated.append(row["id"])
         stmt = insert(Asset).values(**values)
         session.execute(
             stmt.on_conflict_do_update(
                 index_elements=["id"],
-                set_={c: stmt.excluded[c] for c in ASSET_COLUMNS if c != "id"},
+                set_={c: stmt.excluded[c] for c in columns if c != "id"},
             )
         )
     csv_ids = {r["id"] for r in rows}
-    not_in_csv = sorted(
-        a.id for a in existing.values() if a.market in TW_MARKETS and a.id not in csv_ids
-    )
+    not_in_csv = sorted(a for a in existing if a not in csv_ids)
     if not_in_csv:
-        log.warning("資料庫有、CSV 沒有的台股標的（保留不刪）：%s", ", ".join(not_in_csv))
+        log.warning("資料庫有、CSV 沒有的標的（保留不刪）：%s", ", ".join(not_in_csv))
     return SyncResult(added, updated, not_in_csv)

@@ -30,13 +30,15 @@ class ThrottledClient:
         retries: int = 3,
         backoff: float = 10.0,
         timeout: float = 60.0,
+        user_agent: str | None = USER_AGENT,
         client: httpx.Client | None = None,
     ) -> None:
         self.min_interval = min_interval
         self.retries = retries
         self.backoff = backoff
+        headers = {"User-Agent": user_agent} if user_agent else {}
         self._client = client or httpx.Client(
-            timeout=timeout, headers={"User-Agent": USER_AGENT}, follow_redirects=True
+            timeout=timeout, headers=headers, follow_redirects=True
         )
         self._last_request = 0.0
 
@@ -47,6 +49,12 @@ class ThrottledClient:
         self._last_request = time.monotonic()
 
     def get_json(self, url: str, params: dict[str, str]) -> dict[str, Any]:
+        return self._get(url, params, as_json=True)
+
+    def get_text(self, url: str, params: dict[str, str]) -> str:
+        return self._get(url, params, as_json=False)
+
+    def _get(self, url: str, params: dict[str, str], *, as_json: bool) -> Any:
         last_error: Exception | None = None
         for attempt in range(self.retries + 1):
             if attempt:
@@ -57,6 +65,8 @@ class ThrottledClient:
             try:
                 response = self._client.get(url, params=params)
                 response.raise_for_status()
+                if not as_json:
+                    return response.text
                 payload = response.json()
             except (httpx.HTTPError, json.JSONDecodeError) as exc:
                 last_error = exc

@@ -21,11 +21,14 @@ uv run pytest                      # 包含資料庫測試（用暫存檔，不�
 ```powershell
 uv run finance-monitor universe-sync                  # seeds/tw_universe.csv 寫入 assets 表
 uv run finance-monitor tw-prices --start 2023-01-01   # 約兩小時；中斷後重跑同一個指令會從斷點繼續
+uv run finance-monitor market-prices                  # 因子代理指標與隔夜指標，約 10 秒
 ```
 
 證交所限制請求頻率，回補時每 3 秒才發一個請求，不要同時開兩個回補。結束時若列出「還原後單日漲跌超過 11%」，代表那一天的價格基準變了卻沒有對應的除權息、減資或變更面額資料，需要人工確認。
 
-之後每天由排程（`uv run finance-monitor scheduler`）在台北 16:00 更新；也可以手動執行 `uv run finance-monitor tw-prices`。
+之後由排程（`uv run finance-monitor scheduler`）自動更新：台股行情每個平日台北 16:00，市場指標每天台北 06:30。也可以手動執行 `tw-prices` 或 `market-prices`。
+
+SCFI（貨櫃運價）的免費來源只有本週與上週，歷史會從第一次執行起每週累積。若另外取得歷史資料，整理成 `date,close` 兩欄的 CSV 後用 `uv run finance-monitor import-prices idx:SCFI 檔名.csv` 匯入。
 
 ## 備份
 

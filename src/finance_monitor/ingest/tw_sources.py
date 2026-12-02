@@ -43,6 +43,8 @@ class DailyBar:
     low: float | None
     close: float
     volume: float | None
+    # 來源已提供還原價時填入（例：Yahoo 的 ADR）；台股的 adj_close 由 price_adjustments 計算
+    adj_close: float | None = None
 
 
 @dataclass(frozen=True)
