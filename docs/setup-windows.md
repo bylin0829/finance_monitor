@@ -12,9 +12,20 @@
 Copy-Item .env.example .env        # 已經有 .env 就略過；資料庫位置用預設值就不必改
 uv sync
 uv run alembic upgrade head        # 第一次執行會建立 data/finance_monitor.db
-uv run finance-monitor db-check    # 應顯示資料庫檔案、SQLite 版本（journal_mode=wal）與 migration 版本 0001
+uv run finance-monitor db-check    # 應顯示資料庫檔案、SQLite 版本（journal_mode=wal）與 migration 版本 0002
 uv run pytest                      # 包含資料庫測試（用暫存檔，不影響正式資料），應全部通過
 ```
+
+## 2. 建立股票池並回補台股行情
+
+```powershell
+uv run finance-monitor universe-sync                  # seeds/tw_universe.csv 寫入 assets 表
+uv run finance-monitor tw-prices --start 2023-01-01   # 約兩小時；中斷後重跑同一個指令會從斷點繼續
+```
+
+證交所限制請求頻率，回補時每 3 秒才發一個請求，不要同時開兩個回補。結束時若列出「還原後單日漲跌超過 11%」，代表那一天的價格基準變了卻沒有對應的除權息、減資或變更面額資料，需要人工確認。
+
+之後每天由排程（`uv run finance-monitor scheduler`）在台北 16:00 更新；也可以手動執行 `uv run finance-monitor tw-prices`。
 
 ## 備份
 

@@ -1,0 +1,157 @@
+id,asset_type,code,name,market,timezone,note
+idx:TAIEX,index,TAIEX,發行量加權股價指數,TWSE,Asia/Taipei,
+idx:TPEX,index,TPEX,櫃買指數,TPEx,Asia/Taipei,
+tw:1101,tw_stock,1101,台泥,TWSE,Asia/Taipei,0051@2026/10/31
+tw:1102,tw_stock,1102,亞泥,TWSE,Asia/Taipei,0051@2026/10/31
+tw:1216,tw_stock,1216,統一,TWSE,Asia/Taipei,0050@2026/10/31
+tw:1229,tw_stock,1229,聯華,TWSE,Asia/Taipei,0051@2026/10/31
+tw:1301,tw_stock,1301,台塑,TWSE,Asia/Taipei,0051@2026/10/31
+tw:1303,tw_stock,1303,南亞,TWSE,Asia/Taipei,0050@2026/10/31
+tw:1326,tw_stock,1326,台化,TWSE,Asia/Taipei,0051@2026/10/31
+tw:1402,tw_stock,1402,遠東新,TWSE,Asia/Taipei,0051@2026/10/31
+tw:1476,tw_stock,1476,儒鴻,TWSE,Asia/Taipei,0051@2026/10/31 spec
+tw:1503,tw_stock,1503,士電,TWSE,Asia/Taipei,0051@2026/10/31
+tw:1504,tw_stock,1504,東元,TWSE,Asia/Taipei,0051@2026/10/31
+tw:1513,tw_stock,1513,中興電,TWSE,Asia/Taipei,0051@2026/10/31
+tw:1519,tw_stock,1519,華城,TWSE,Asia/Taipei,0051@2026/10/31
+tw:1536,tw_stock,1536,和大,TWSE,Asia/Taipei,spec
+tw:1560,tw_stock,1560,中砂,TWSE,Asia/Taipei,0051@2026/10/31
+tw:1590,tw_stock,1590,亞德客-KY,TWSE,Asia/Taipei,0051@2026/10/31
+tw:1605,tw_stock,1605,華新,TWSE,Asia/Taipei,0051@2026/10/31
+tw:1717,tw_stock,1717,長興,TWSE,Asia/Taipei,0051@2026/10/31
+tw:1802,tw_stock,1802,台玻,TWSE,Asia/Taipei,0051@2026/10/31
+tw:2002,tw_stock,2002,中鋼,TWSE,Asia/Taipei,0051@2026/10/31
+tw:2027,tw_stock,2027,大成鋼,TWSE,Asia/Taipei,0051@2026/10/31
+tw:2049,tw_stock,2049,上銀,TWSE,Asia/Taipei,0051@2026/10/31
+tw:2059,tw_stock,2059,川湖,TWSE,Asia/Taipei,0050@2026/10/31
+tw:2105,tw_stock,2105,正新,TWSE,Asia/Taipei,0051@2026/10/31
+tw:2207,tw_stock,2207,和泰車,TWSE,Asia/Taipei,0051@2026/10/31
+tw:2301,tw_stock,2301,光寶科,TWSE,Asia/Taipei,0050@2026/10/31
+tw:2303,tw_stock,2303,聯電,TWSE,Asia/Taipei,0050@2026/10/31 spec
+tw:2308,tw_stock,2308,台達電,TWSE,Asia/Taipei,0050@2026/10/31
+tw:2313,tw_stock,2313,華通,TWSE,Asia/Taipei,0051@2026/10/31
+tw:2317,tw_stock,2317,鴻海,TWSE,Asia/Taipei,0050@2026/10/31 spec
+tw:2324,tw_stock,2324,仁寶,TWSE,Asia/Taipei,0051@2026/10/31 spec
+tw:2327,tw_stock,2327,國巨*,TWSE,Asia/Taipei,0050@2026/10/31
+tw:2330,tw_stock,2330,台積電,TWSE,Asia/Taipei,0050@2026/10/31 spec
+tw:2337,tw_stock,2337,旺宏,TWSE,Asia/Taipei,0051@2026/10/31
+tw:2344,tw_stock,2344,華邦電,TWSE,Asia/Taipei,0050@2026/10/31 spec
+tw:2345,tw_stock,2345,智邦,TWSE,Asia/Taipei,0050@2026/10/31 spec
+tw:2347,tw_stock,2347,聯強,TWSE,Asia/Taipei,0051@2026/10/31
+tw:2353,tw_stock,2353,宏碁,TWSE,Asia/Taipei,0051@2026/10/31
+tw:2354,tw_stock,2354,鴻準,TWSE,Asia/Taipei,0051@2026/10/31
+tw:2356,tw_stock,2356,英業達,TWSE,Asia/Taipei,0051@2026/10/31 spec
+tw:2357,tw_stock,2357,華碩,TWSE,Asia/Taipei,0050@2026/10/31
+tw:2360,tw_stock,2360,致茂,TWSE,Asia/Taipei,0050@2026/10/31
+tw:2368,tw_stock,2368,金像電,TWSE,Asia/Taipei,0050@2026/10/31
+tw:2376,tw_stock,2376,技嘉,TWSE,Asia/Taipei,0051@2026/10/31
+tw:2377,tw_stock,2377,微星,TWSE,Asia/Taipei,0051@2026/10/31
+tw:2379,tw_stock,2379,瑞昱,TWSE,Asia/Taipei,0051@2026/10/31
+tw:2382,tw_stock,2382,廣達,TWSE,Asia/Taipei,0050@2026/10/31 spec
+tw:2383,tw_stock,2383,台光電,TWSE,Asia/Taipei,0050@2026/10/31
+tw:2385,tw_stock,2385,群光,TWSE,Asia/Taipei,0051@2026/10/31
+tw:2395,tw_stock,2395,研華,TWSE,Asia/Taipei,0050@2026/10/31
+tw:2404,tw_stock,2404,漢唐,TWSE,Asia/Taipei,0051@2026/10/31
+tw:2408,tw_stock,2408,南亞科,TWSE,Asia/Taipei,0050@2026/10/31 spec
+tw:2409,tw_stock,2409,友達,TWSE,Asia/Taipei,0051@2026/10/31
+tw:2412,tw_stock,2412,中華電,TWSE,Asia/Taipei,0050@2026/10/31
+tw:2449,tw_stock,2449,京元電子,TWSE,Asia/Taipei,0050@2026/10/31
+tw:2451,tw_stock,2451,創見,TWSE,Asia/Taipei,0051@2026/10/31
+tw:2454,tw_stock,2454,聯發科,TWSE,Asia/Taipei,0050@2026/10/31 spec
+tw:2455,tw_stock,2455,全新,TWSE,Asia/Taipei,0051@2026/10/31
+tw:2467,tw_stock,2467,志聖,TWSE,Asia/Taipei,0051@2026/10/31
+tw:2474,tw_stock,2474,可成,TWSE,Asia/Taipei,0051@2026/10/31
+tw:2492,tw_stock,2492,華新科,TWSE,Asia/Taipei,0051@2026/10/31
+tw:2542,tw_stock,2542,興富發,TWSE,Asia/Taipei,0051@2026/10/31
+tw:2603,tw_stock,2603,長榮,TWSE,Asia/Taipei,0050@2026/10/31 spec
+tw:2609,tw_stock,2609,陽明,TWSE,Asia/Taipei,0051@2026/10/31 spec
+tw:2610,tw_stock,2610,華航,TWSE,Asia/Taipei,0051@2026/10/31
+tw:2615,tw_stock,2615,萬海,TWSE,Asia/Taipei,0051@2026/10/31 spec
+tw:2618,tw_stock,2618,長榮航,TWSE,Asia/Taipei,0051@2026/10/31
+tw:2633,tw_stock,2633,台灣高鐵,TWSE,Asia/Taipei,0051@2026/10/31
+tw:2634,tw_stock,2634,漢翔,TWSE,Asia/Taipei,spec
+tw:2645,tw_stock,2645,長榮航太,TWSE,Asia/Taipei,0051@2026/10/31
+tw:2646,tw_stock,2646,星宇航空,TWSE,Asia/Taipei,0051@2026/10/31
+tw:2801,tw_stock,2801,彰銀,TWSE,Asia/Taipei,0051@2026/10/31
+tw:2812,tw_stock,2812,台中銀,TWSE,Asia/Taipei,0051@2026/10/31
+tw:2834,tw_stock,2834,臺企銀,TWSE,Asia/Taipei,0051@2026/10/31
+tw:2838,tw_stock,2838,聯邦銀,TWSE,Asia/Taipei,0051@2026/10/31
+tw:2880,tw_stock,2880,華南金,TWSE,Asia/Taipei,0050@2026/10/31
+tw:2881,tw_stock,2881,富邦金,TWSE,Asia/Taipei,0050@2026/10/31
+tw:2882,tw_stock,2882,國泰金,TWSE,Asia/Taipei,0050@2026/10/31
+tw:2883,tw_stock,2883,凱基金,TWSE,Asia/Taipei,0050@2026/10/31
+tw:2884,tw_stock,2884,玉山金,TWSE,Asia/Taipei,0050@2026/10/31
+tw:2885,tw_stock,2885,元大金,TWSE,Asia/Taipei,0050@2026/10/31
+tw:2886,tw_stock,2886,兆豐金,TWSE,Asia/Taipei,0050@2026/10/31
+tw:2887,tw_stock,2887,台新新光金,TWSE,Asia/Taipei,0050@2026/10/31
+tw:2890,tw_stock,2890,永豐金,TWSE,Asia/Taipei,0050@2026/10/31
+tw:2891,tw_stock,2891,中信金,TWSE,Asia/Taipei,0050@2026/10/31
+tw:2892,tw_stock,2892,第一金,TWSE,Asia/Taipei,0050@2026/10/31
+tw:2912,tw_stock,2912,統一超,TWSE,Asia/Taipei,0051@2026/10/31
+tw:3005,tw_stock,3005,神基,TWSE,Asia/Taipei,0051@2026/10/31
+tw:3006,tw_stock,3006,晶豪科,TWSE,Asia/Taipei,0051@2026/10/31
+tw:3008,tw_stock,3008,大立光,TWSE,Asia/Taipei,0050@2026/10/31 spec
+tw:3017,tw_stock,3017,奇鋐,TWSE,Asia/Taipei,0050@2026/10/31
+tw:3023,tw_stock,3023,信邦,TWSE,Asia/Taipei,0051@2026/10/31
+tw:3026,tw_stock,3026,禾伸堂,TWSE,Asia/Taipei,0051@2026/10/31
+tw:3030,tw_stock,3030,德律,TWSE,Asia/Taipei,0051@2026/10/31
+tw:3034,tw_stock,3034,聯詠,TWSE,Asia/Taipei,0051@2026/10/31
+tw:3036,tw_stock,3036,文曄,TWSE,Asia/Taipei,0051@2026/10/31
+tw:3037,tw_stock,3037,欣興,TWSE,Asia/Taipei,0050@2026/10/31
+tw:3044,tw_stock,3044,健鼎,TWSE,Asia/Taipei,0051@2026/10/31
+tw:3045,tw_stock,3045,台灣大,TWSE,Asia/Taipei,0050@2026/10/31
+tw:3167,tw_stock,3167,大量,TWSE,Asia/Taipei,0051@2026/10/31
+tw:3189,tw_stock,3189,景碩,TWSE,Asia/Taipei,0051@2026/10/31
+tw:3231,tw_stock,3231,緯創,TWSE,Asia/Taipei,0050@2026/10/31 spec
+tw:3443,tw_stock,3443,創意,TWSE,Asia/Taipei,0050@2026/10/31
+tw:3481,tw_stock,3481,群創,TWSE,Asia/Taipei,0051@2026/10/31
+tw:3532,tw_stock,3532,台勝科,TWSE,Asia/Taipei,0051@2026/10/31
+tw:3533,tw_stock,3533,嘉澤,TWSE,Asia/Taipei,0051@2026/10/31
+tw:3653,tw_stock,3653,健策,TWSE,Asia/Taipei,0050@2026/10/31
+tw:3661,tw_stock,3661,世芯-KY,TWSE,Asia/Taipei,0051@2026/10/31
+tw:3665,tw_stock,3665,貿聯-KY,TWSE,Asia/Taipei,0050@2026/10/31 spec
+tw:3680,tw_stock,3680,家登,TPEx,Asia/Taipei,spec
+tw:3702,tw_stock,3702,大聯大,TWSE,Asia/Taipei,0051@2026/10/31
+tw:3706,tw_stock,3706,神達,TWSE,Asia/Taipei,0051@2026/10/31
+tw:3711,tw_stock,3711,日月光投控,TWSE,Asia/Taipei,0050@2026/10/31
+tw:4904,tw_stock,4904,遠傳,TWSE,Asia/Taipei,0050@2026/10/31
+tw:4938,tw_stock,4938,和碩,TWSE,Asia/Taipei,0051@2026/10/31 spec
+tw:4958,tw_stock,4958,臻鼎-KY,TWSE,Asia/Taipei,0050@2026/10/31
+tw:5269,tw_stock,5269,祥碩,TWSE,Asia/Taipei,0051@2026/10/31
+tw:5347,tw_stock,5347,世界,TPEx,Asia/Taipei,spec
+tw:5434,tw_stock,5434,崇越,TWSE,Asia/Taipei,0051@2026/10/31
+tw:5871,tw_stock,5871,中租-KY,TWSE,Asia/Taipei,0051@2026/10/31
+tw:5876,tw_stock,5876,上海商銀,TWSE,Asia/Taipei,0051@2026/10/31
+tw:5880,tw_stock,5880,合庫金,TWSE,Asia/Taipei,0050@2026/10/31
+tw:6139,tw_stock,6139,亞翔,TWSE,Asia/Taipei,0051@2026/10/31
+tw:6196,tw_stock,6196,帆宣,TWSE,Asia/Taipei,0051@2026/10/31 spec
+tw:6213,tw_stock,6213,聯茂,TWSE,Asia/Taipei,0051@2026/10/31
+tw:6239,tw_stock,6239,力成,TWSE,Asia/Taipei,0051@2026/10/31
+tw:6257,tw_stock,6257,矽格,TWSE,Asia/Taipei,0051@2026/10/31
+tw:6285,tw_stock,6285,啟碁,TWSE,Asia/Taipei,0051@2026/10/31
+tw:6409,tw_stock,6409,旭隼,TWSE,Asia/Taipei,0051@2026/10/31
+tw:6415,tw_stock,6415,矽力*-KY,TWSE,Asia/Taipei,0051@2026/10/31
+tw:6442,tw_stock,6442,光聖,TWSE,Asia/Taipei,0051@2026/10/31
+tw:6446,tw_stock,6446,藥華藥,TWSE,Asia/Taipei,0050@2026/10/31
+tw:6505,tw_stock,6505,台塑化,TWSE,Asia/Taipei,0050@2026/10/31
+tw:6515,tw_stock,6515,穎崴,TWSE,Asia/Taipei,0051@2026/10/31
+tw:6526,tw_stock,6526,達發,TWSE,Asia/Taipei,0051@2026/10/31
+tw:6531,tw_stock,6531,愛普*,TWSE,Asia/Taipei,0051@2026/10/31
+tw:6669,tw_stock,6669,緯穎,TWSE,Asia/Taipei,0050@2026/10/31 spec
+tw:6691,tw_stock,6691,洋基工程,TWSE,Asia/Taipei,0051@2026/10/31
+tw:6770,tw_stock,6770,力積電,TWSE,Asia/Taipei,0051@2026/10/31
+tw:6781,tw_stock,6781,AES-KY,TWSE,Asia/Taipei,0051@2026/10/31
+tw:6789,tw_stock,6789,采鈺,TWSE,Asia/Taipei,0051@2026/10/31
+tw:6805,tw_stock,6805,富世達,TWSE,Asia/Taipei,0051@2026/10/31
+tw:6919,tw_stock,6919,康霈*,TWSE,Asia/Taipei,0051@2026/10/31
+tw:6949,tw_stock,6949,沛爾*-創,TWSE,Asia/Taipei,0051@2026/10/31
+tw:7610,tw_stock,7610,聯友金屬-創,TWSE,Asia/Taipei,0051@2026/10/31
+tw:7750,tw_stock,7750,新代,TWSE,Asia/Taipei,0051@2026/10/31
+tw:7769,tw_stock,7769,鴻勁,TWSE,Asia/Taipei,0050@2026/10/31
+tw:8046,tw_stock,8046,南電,TWSE,Asia/Taipei,0050@2026/10/31
+tw:8210,tw_stock,8210,勤誠,TWSE,Asia/Taipei,0051@2026/10/31
+tw:8464,tw_stock,8464,億豐,TWSE,Asia/Taipei,0051@2026/10/31
+tw:8996,tw_stock,8996,高力,TWSE,Asia/Taipei,0051@2026/10/31
+tw:9904,tw_stock,9904,寶成,TWSE,Asia/Taipei,0051@2026/10/31 spec
+tw:9910,tw_stock,9910,豐泰,TWSE,Asia/Taipei,0051@2026/10/31 spec
+tw:9945,tw_stock,9945,潤泰新,TWSE,Asia/Taipei,0051@2026/10/31

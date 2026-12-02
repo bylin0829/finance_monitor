@@ -1,7 +1,6 @@
 """排程入口。所有排程以 UTC 設定；台北時間的排程（例：08:45 隔夜快照）在註冊時換算。
 
-各擷取工作完成後在 JOBS 註冊，例如：
-    JOBS.append(JobSpec("tw_prices_daily", fetch_tw_prices, CronTrigger(hour=8, minute=0)))
+各擷取工作完成後在 JOBS 註冊。
 """
 
 import logging
@@ -10,10 +9,17 @@ from dataclasses import dataclass
 
 from apscheduler.schedulers.blocking import BlockingScheduler
 from apscheduler.triggers.base import BaseTrigger
+from apscheduler.triggers.cron import CronTrigger
 
 from finance_monitor.clock import UTC
 
 log = logging.getLogger(__name__)
+
+
+def _tw_prices_daily() -> None:
+    from finance_monitor.ingest.tw_prices import daily_update
+
+    daily_update()
 
 
 @dataclass(frozen=True)
@@ -23,7 +29,15 @@ class JobSpec:
     trigger: BaseTrigger
 
 
-JOBS: list[JobSpec] = []
+JOBS: list[JobSpec] = [
+    # 台股 13:30 收盤，證交所與櫃買中心約 14:30 前公布當日行情；台北 16:00 = UTC 08:00。
+    # 當天資料若還沒公布，下一次執行會往回補。
+    JobSpec(
+        "tw_prices_daily",
+        _tw_prices_daily,
+        CronTrigger(day_of_week="mon-fri", hour=8, minute=0, timezone=UTC),
+    ),
+]
 
 
 def build_scheduler(jobs: list[JobSpec] | None = None) -> BlockingScheduler:

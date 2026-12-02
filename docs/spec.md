@@ -1,4 +1,4 @@
-# 國際新聞 → 台股個股影響分析：設計規格 v0.5
+# 國際新聞 → 台股個股影響分析：設計規格 v0.6
 
 Dec 1, 2026 · @Danny
 
@@ -82,6 +82,7 @@ Dec 1, 2026 · @Danny
 | 台股基本資料與行情 | [臺灣證券交易所 OpenAPI](https://data.gov.tw/en/datasets/11548) | 免費 | 政府資料開放授權；收盤價、本益比、指數 |
 | 台股整合資料 | [FinMind](https://finmind.github.io/en/) | 免費／付費 | 50+ 資料集：股價、產業別、月營收、三大法人；即時資料需付費會員 |
 | 上櫃股票 | 櫃買中心開放資料 | 免費 | 股票池含上櫃個股（世界先進、家登等），第一版就要接；接之前先逐檔確認上市／上櫃別 |
+| 除權息、減資、變更面額 | 證交所除權除息計算結果表、減資與變更面額恢復買賣參考價；櫃買中心除權除息計算結果表、減資恢復買賣參考價 | 免費 | 用交易所公告的參考價計算還原收盤價（adj\_close），不自己用股利推算。櫃買中心的變更面額目前沒有查詢介面，靠「還原後單日漲跌超過 11%」的警告發現 |
 | 公司重大訊息、年報 | 公開資訊觀測站 | 免費 | 年報揭露主要客戶與供應商，是建供應鏈表的主要依據 |
 | 因子與總經數據 | FRED／ALFRED API（聖路易聯準銀行） | 免費（需申請金鑰） | 美債殖利率、美元指數、油價、VIX、那斯達克 100、經濟數據實際值。ALFRED 保留每次公布當時的數值，回測不會用到事後修正值 |
 | 隔夜市場指標 | Yahoo Finance、Stooq | 免費（非官方介面） | ADR（台積電 TSM、聯電 UMC、日月光投控 ASX、中華電 CHT）、費城半導體指數、那斯達克 100 期貨、滬深 300、美元兌新台幣報價。介面可能變動，自用 |
@@ -290,7 +291,8 @@ Dec 1, 2026 · @Danny
 | entities | id, type（company / theme / country / agency / factor）, name, aliases\[\], us\_ticker, tw\_code | 實體字典；台股公司 tw\_code 為股票代號；因子也是實體 |
 | relations | from\_id, to\_id, relation\_type, direction, weight, exposure, source\_note, verified\_at, valid\_from, valid\_to, created\_at | 知識圖譜的邊；修改時不覆蓋，舊邊填 valid\_to、另新增一筆 |
 | assets | id, asset\_type（tw\_stock / index / fx / rate / commodity / adr / future）, code, name, entity\_id, market, timezone | 所有標的與市場指標：台股個股、加權與產業指數、因子代理指標、隔夜指標。因子代理指標的 entity\_id 指向該因子（例：費城半導體 → SEMI） |
-| prices | asset\_id, date, open, high, low, close, volume, adj\_close | 日線行情，涵蓋 assets 表所有標的 |
+| prices | asset\_id, date, open, high, low, close, volume, adj\_close | 日線行情，涵蓋 assets 表所有標的；adj\_close 由 price\_adjustments 計算 |
+| price\_adjustments | asset\_id, ex\_date, kind（ex\_rights / capital\_reduction / par\_value\_change）, prev\_close, ref\_price, source | 除權息、減資、變更面額造成的價格基準變動，數值取交易所公告的參考價 |
 | factor\_exposures | asset\_id, regressor\_id, model（factor / baseline）, rho, beta, t\_stat, n, lag\_days, window\_end, estimated\_at | 因子敏感度與「照抄隔夜」基準的迴歸係數；只新增不覆蓋。regressor\_id 指向 assets：因子模型是因子的代理指標，基準模型是隔夜指標（ADR 不是因子，所以不用 factor\_id） |
 | overnight\_snapshots | taken\_at, asset\_id, last\_price, last\_trade\_at, ref\_close | 每天 08:45 抓的隔夜指標最新報價 |
 | calendar\_events | id, scheduled\_at, kind（data / central\_bank / earnings）, entity\_id, indicator, consensus, consensus\_source, previous, actual, actual\_source, released\_at | 經濟行事曆 |
@@ -305,6 +307,7 @@ Dec 1, 2026 · @Danny
 - 「已反映程度」在畫面顯示時，由 overnight\_snapshots 與基準係數即時計算，不寫進 impacts，因為隔夜報價常在 impact 寫入之後才出來。
 - path\_explain 存成可讀文字，例如「NVIDIA 財測上修 → 供應商 → 廣達（伺服器組裝）」或「美國 CPI 高於預期 → 美國利率上升 → 國泰金（歷史上同向，ρ = 0.31）」，直接給畫面用。
 - reviews 是日後調整權重的標註資料。
+- adj\_close 是「往回調整」的價格：ex\_date 以前的收盤價乘上 ref\_price / prev\_close。出現新的除權息時，之前所有日期的 adj\_close 都會重算，但任兩天之間的報酬率不變，所以用 adj\_close 算報酬沒有前視偏差；只是不能把 adj\_close 的水準當成當時的價格。
 
 ## LLM 事件抽取
 
@@ -472,6 +475,13 @@ R 為個股報酬，R\_m 為加權指數（或該股所屬產業指數）報酬�
 
 - 只在 Windows 本機執行，不用 Docker。
 - 資料庫先用 SQLite，不用 PostgreSQL（v0.5 變更；原本決定用原生安裝的 PostgreSQL 17）。
+- 還原收盤價（adj\_close）用交易所公告的除權息、減資、變更面額參考價計算，存在新增的 price\_adjustments 表（v0.6）。
+- 股票池存成版控裡的 CSV（`seeds/tw_universe.csv`），由 0050、0051 持股與國際大廠名單的候選台股產生；成分股調整時手動更新或重跑產生腳本，變動經過 git 才生效（v0.6）。
+
+**v0.6 修改紀錄**（2026-12-02，實作台股行情時調整）
+
+- 新增 price\_adjustments 表與「除權息、減資、變更面額」資料來源，用交易所公告的參考價計算 adj\_close；說明 adj\_close 是往回調整、只能用來算報酬。
+- 已決定事項：還原收盤價的算法、股票池以版控 CSV 管理。
 
 **v0.5 修改紀錄**（2026-12-02）
 

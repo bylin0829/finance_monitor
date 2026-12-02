@@ -15,6 +15,9 @@ cp .env.example .env               # 第一次：建立設定檔（可不改，�
 uv sync                            # 安裝相依套件
 uv run alembic upgrade head        # 套用 migration
 uv run finance-monitor db-check    # 確認資料庫檔案、SQLite 版本與 migration 版本
+uv run finance-monitor universe-sync                  # 股票池 CSV 寫入 assets 表
+uv run finance-monitor tw-prices --start 2023-01-01   # 第一次回補台股行情（約兩小時，中斷後重跑會續抓）
+uv run finance-monitor tw-prices                      # 從最後一筆資料往回 10 天更新（排程每天也會跑）
 uv run finance-monitor scheduler   # 啟動排程
 
 uv run pytest                                          # 全部測試；資料庫測試自動用暫存目錄的 SQLite 檔
@@ -37,7 +40,10 @@ uv run alembic revision --autogenerate -m "說明"        # 改 models.py 後產
 - SQLite 改表要用 Alembic batch 模式（`env.py` 已開 `render_as_batch`）。batch 模式會重建表，重建後原本的觸發器會消失，改到只新增的表時要在 migration 裡重建觸發器。
 - `relations` 的觸發器逐欄列出「不能改的欄位」；替 `relations` 加欄位時要重建觸發器，`test_relations_trigger_locks_every_column` 會檢查。
 - SQLite 同一時間只有一個寫入者：寫入交易要短，大量回補分批 commit。
-- 測試：`tests/conftest.py` 的 `migrated_engine` 在 pytest 暫存目錄建新的 SQLite 檔並升級到最新 migration，不會碰到正式資料庫。
+- `seeds/tw_universe.csv`：股票池（0050＋0051 成分股＋spec 大廠名單的候選台股）與兩個台股指數，是股票池的唯一來源。由 `scripts/build_tw_universe.py` 產生，可手動改；改完執行 `universe-sync`。新加入的個股要用 `tw-prices --start ... --force` 回補歷史。
+- `src/finance_monitor/ingest/tw_sources.py`：證交所與櫃買中心的介面與解析。欄位一律依名稱取值（兩個交易所都改過欄位）。證交所限速每 3 秒一個請求，不要調快，否則會被暫時封鎖 IP。
+- `src/finance_monitor/ingest/tw_prices.py`：行情寫入、斷點續抓與 adj_close。adj_close 由 `price_adjustments`（交易所公告的參考價）往回調整算出，只能用來算報酬；還原後單日漲跌超過 11% 會警告，通常是漏了價格調整。
+- 測試：`tests/conftest.py` 的 `migrated_engine` 在 pytest 暫存目錄建新的 SQLite 檔並升級到最新 migration，不會碰到正式資料庫；`fresh_engine` 每個測試各給一個全新的資料庫。擷取的測試用假的來源，不連網。
 
 ## 架構上不能違反的原則
 
