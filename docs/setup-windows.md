@@ -30,6 +30,14 @@ uv run finance-monitor market-prices                  # 因子代理指標與隔
 
 SCFI（貨櫃運價）的免費來源只有本週與上週，歷史會從第一次執行起每週累積。若另外取得歷史資料，整理成 `date,close` 兩欄的 CSV 後用 `uv run finance-monitor import-prices idx:SCFI 檔名.csv` 匯入。
 
+## 3. 新聞擷取
+
+```powershell
+uv run finance-monitor news   # 擷取一次：GDELT 最近 1 小時與所有官方 RSS
+```
+
+排程每 5 分鐘輪詢一次 GDELT 與 RSS。SEC 申報與 BLS 的 RSS 要求在 User-Agent 附聯絡信箱：在 `.env` 設定 `CONTACT_EMAIL=你的信箱` 才會抓，沒設定就略過。關鍵字名單在 `seeds/news_watchlist.csv`，命中太多雜訊時可以加排除詞。
+
 ## 備份
 
 先停掉排程與網站，再複製 `data/` 整個資料夾。執行中複製可能拿到不完整的檔案；需要在執行中備份時，用：

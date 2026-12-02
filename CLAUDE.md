@@ -20,6 +20,7 @@ uv run finance-monitor tw-prices --start 2023-01-01   # 第一次回補台股行
 uv run finance-monitor tw-prices                      # 從最後一筆資料往回 10 天更新（排程每天也會跑）
 uv run finance-monitor market-prices                  # 因子代理指標與隔夜指標（約 10 秒，整段重抓）
 uv run finance-monitor import-prices idx:SCFI scfi.csv # 匯入另外取得的歷史（欄位 date、close）
+uv run finance-monitor news                           # 擷取一次新聞（GDELT 與 RSS；--only gdelt|rss）
 uv run finance-monitor scheduler   # 啟動排程
 
 uv run pytest                                          # 全部測試；資料庫測試自動用暫存目錄的 SQLite 檔
@@ -45,6 +46,8 @@ uv run alembic revision --autogenerate -m "說明"        # 改 models.py 後產
 - `seeds/tw_universe.csv`：股票池（0050＋0051 成分股＋spec 大廠名單的候選台股）與兩個台股指數，是股票池的唯一來源。由 `scripts/build_tw_universe.py` 產生，可手動改；改完執行 `universe-sync`。新加入的個股要用 `tw-prices --start ... --force` 回補歷史。
 - `seeds/market_assets.csv`：因子代理指標與隔夜指標，`source`／`source_code` 指定來源（fred、yahoo、csindex、cbc、sse）。因子的代理指標用 `entity_id` 指向因子；9 個因子代碼在 `factors.py`，是固定分類。
 - `src/finance_monitor/ingest/market_sources.py`、`market_prices.py`：市場指標的來源與寫入。每個序列一個請求拿整段歷史，每次整段重抓（Yahoo 的還原價會整段改變）。FRED 對自訂 User-Agent 的 Python 請求不回應，要用 httpx 預設值。
+- `seeds/news_watchlist.csv`、`seeds/news_feeds.csv`：新聞的關鍵字名單（比對標題，`=` 開頭的詞區分大小寫）與官方 RSS 清單。`user_agent=contact` 的 feed（SEC、BLS）要在 .env 設 CONTACT_EMAIL 才會抓。
+- `src/finance_monitor/ingest/news.py`、`gdelt.py`、`rss.py`：新聞的去重與寫入、GKG 原始檔輪詢、RSS 輪詢。first_seen_at 一律是系統實際看到的時間。
 - `src/finance_monitor/ingest/tw_sources.py`：證交所與櫃買中心的介面與解析。欄位一律依名稱取值（兩個交易所都改過欄位）。證交所限速每 3 秒一個請求，不要調快，否則會被暫時封鎖 IP。
 - `src/finance_monitor/ingest/tw_prices.py`：行情寫入、斷點續抓與 adj_close。adj_close 由 `price_adjustments`（交易所公告的參考價）往回調整算出，只能用來算報酬；還原後單日漲跌超過 11% 會警告，通常是漏了價格調整。
 - 測試：`tests/conftest.py` 的 `migrated_engine` 在 pytest 暫存目錄建新的 SQLite 檔並升級到最新 migration，不會碰到正式資料庫；`fresh_engine` 每個測試各給一個全新的資料庫。擷取的測試用假的來源，不連網。
@@ -72,7 +75,7 @@ uv run alembic revision --autogenerate -m "說明"        # 改 models.py 後產
 
 - 網站自用，不對外公開、不收費。這和證券投資顧問法的風險評估有關：不要加入「買進」「賣出」「目標價」等推介用語或對外分享功能。若需求改變，先提醒使用者重新評估法規。
 - 新聞只用免費來源：GDELT、大廠 IR 新聞稿、央行與政府官網 RSS。對外顯示只用標題、自寫摘要與原文連結，不轉載全文。
-- GDELT DOC API 只能查最近約 3 個月，即時擷取用它；歷史回補用 GDELT GKG 原始檔或 BigQuery。
+- GDELT 即時與回補都用 GKG 原始檔（DOC API 從本機連不上，v0.8 決定）；回補 2 年也可用 BigQuery。
 
 ## Git 分支流程
 

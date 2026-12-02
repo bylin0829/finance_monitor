@@ -1,0 +1,46 @@
+id,kind,entity,url,filter,user_agent,note
+nvda_ir,ir,NVDA,https://investor.nvidia.com/rss/pressrelease.aspx,all,default,
+nvda_news,ir,NVDA,https://nvidianews.nvidia.com/releases.xml,all,default,
+amd_ir,ir,AMD,https://ir.amd.com/news-events/press-releases/rss,all,default,
+mrvl_ir,ir,MRVL,https://investor.marvell.com/news-events/press-releases/rss,all,default,
+qcom_ir,ir,QCOM,https://investor.qualcomm.com/rss/pressrelease.aspx,all,default,
+intc_ir,ir,INTC,https://www.intc.com/news-events/press-releases/rss,all,default,
+msft_news,ir,MSFT,https://news.microsoft.com/source/feed/,all,default,沒有 IR feed，用新聞中心
+googl_blog,ir,GOOGL,https://blog.google/rss/,watchlist,default,沒有 IR feed；部落格文章多，標題要命中名單
+amzn_ir,ir,AMZN,https://ir.aboutamazon.com/rss/pressrelease.aspx,all,default,
+meta_ir,ir,META,https://investor.atmeta.com/rss/pressrelease.aspx,all,default,
+meta_news,ir,META,https://about.fb.com/feed/,all,default,
+orcl_ir,ir,ORCL,https://investor.oracle.com/rss/pressrelease.aspx,all,default,
+dell_ir,ir,DELL,https://investors.delltechnologies.com/news-events/press-releases/rss,all,default,
+hpq_ir,ir,HPQ,https://investor.hp.com/rss/pressrelease.aspx,all,default,
+smci_ir,ir,SMCI,https://ir.supermicro.com/rss/pressrelease.aspx,all,default,
+aapl_news,ir,AAPL,https://www.apple.com/newsroom/rss-feed.rss,all,default,副檔名是 .rss，內容是 Atom
+samsung_news,ir,SAMSUNG,https://news.samsung.com/global/feed,all,default,
+skhynix_news,ir,SKHYNIX,https://news.skhynix.com/feed/,all,default,
+mu_ir,ir,MU,https://investors.micron.com/rss/pressrelease.aspx,all,default,
+anet_ir,ir,ANET,https://investors.arista.com/rss/pressrelease.aspx,all,default,
+nke_ir,ir,NKE,https://investors.nike.com/news-events/press-releases/rss,all,default,
+ads_news,ir,ADS,https://company.adidas.com/en/rss/news,all,default,
+ba_ir,ir,BA,https://investors.boeing.com/rss/pressrelease.aspx,all,default,
+avgo_8k,ir,AVGO,https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&CIK=0001730168&type=8-K&dateb=&owner=include&count=40&output=atom,all,contact,IR 網站擋本機；用 SEC 申報（需設定 CONTACT_EMAIL）
+googl_8k,ir,GOOGL,https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&CIK=0001652044&type=8-K&dateb=&owner=include&count=40&output=atom,all,contact,
+tsla_8k,ir,TSLA,https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&CIK=0001318605&type=8-K&dateb=&owner=include&count=40&output=atom,all,contact,
+amat_8k,ir,AMAT,https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&CIK=0000006951&type=8-K&dateb=&owner=include&count=40&output=atom,all,contact,
+asml_6k,ir,ASML,https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&CIK=0000937966&type=6-K&dateb=&owner=include&count=40&output=atom,all,contact,
+lulu_8k,ir,LULU,https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&CIK=0001397187&type=8-K&dateb=&owner=include&count=40&output=atom,all,contact,
+gfs_6k,ir,GFS,https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&CIK=0001709048&type=6-K&dateb=&owner=include&count=40&output=atom,all,contact,
+fed_press,central_bank,FED,https://www.federalreserve.gov/feeds/press_all.xml,all,default,
+fed_monetary,central_bank,FED,https://www.federalreserve.gov/feeds/press_monetary.xml,all,default,FOMC 聲明與會議紀錄
+bls_empsit,government,US_DATA,https://www.bls.gov/feed/empsit.rss,all,contact,非農就業；BLS 要求 User-Agent 附聯絡信箱
+bls_cpi,government,US_DATA,https://www.bls.gov/feed/cpi.rss,all,contact,
+bls_ppi,government,US_DATA,https://www.bls.gov/feed/ppi.rss,all,contact,
+bls_jolts,government,US_DATA,https://www.bls.gov/feed/jolts.rss,all,contact,
+bea_releases,government,US_DATA,https://apps.bea.gov/rss/rss.xml,all,default,GDP、PCE 等
+treasury_press,government,US_TREASURY,https://public.govdelivery.com/topics/USTREAS_49/feed.rss,all,default,
+ustr_site,government,US_TRADE,https://ustr.gov/rss.xml,watchlist,default,全站異動，標題要命中名單
+bis_rules,government,US_TRADE,https://www.federalregister.gov/api/v1/documents.rss?conditions%5Bagencies%5D%5B%5D=industry-and-security-bureau,all,default,出口管制（含實體清單）；bis.gov 沒有 RSS
+commerce_rules,government,US_TRADE,https://www.federalregister.gov/api/v1/documents.rss?conditions%5Bagencies%5D%5B%5D=commerce-department&conditions%5Btype%5D%5B%5D=RULE,watchlist,default,
+sec_press,government,SEC,https://www.sec.gov/news/pressreleases.rss,watchlist,default,
+ecb_press,central_bank,ECB,https://www.ecb.europa.eu/rss/press.html,all,default,
+boj_whatsnew,central_bank,BOJ,https://www.boj.or.jp/en/rss/whatsnew.xml,all,default,混有統計資料公告
+cbc_press_en,central_bank,CBC,https://www.cbc.gov.tw/en/rss-448-2.xml,all,default,約 0.7 MB、200 則

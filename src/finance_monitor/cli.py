@@ -144,6 +144,34 @@ def import_prices(
 
 
 @app.command()
+def news(
+    only: Annotated[str | None, typer.Option(help="只跑 gdelt 或 rss")] = None,
+) -> None:
+    """擷取一次新聞：GDELT GKG 原始檔與官方 RSS，去重後寫入 articles。"""
+    from finance_monitor.db import get_engine
+    from finance_monitor.ingest.gdelt import GdeltPoller
+    from finance_monitor.ingest.rss import RssPoller
+
+    if only not in (None, "gdelt", "rss"):
+        raise typer.BadParameter("--only 只能是 gdelt 或 rss")
+    engine = get_engine()
+    failed = False
+    if only in (None, "gdelt"):
+        typer.echo(f"GDELT：新增 {GdeltPoller(engine).poll()} 則")
+    if only in (None, "rss"):
+        from finance_monitor.config import get_settings
+
+        summary = RssPoller(engine, contact_email=get_settings().contact_email).poll()
+        for feed_id, n in summary.added.items():
+            typer.echo(f"{feed_id}: 新增 {n} 則")
+        for feed_id, error in summary.failed.items():
+            typer.echo(f"{feed_id}: 失敗 {error}", err=True)
+        failed = bool(summary.failed)
+    if failed:
+        raise typer.Exit(1)
+
+
+@app.command()
 def scheduler() -> None:
     """啟動排程（前景執行）。"""
     from finance_monitor import scheduler as sched
