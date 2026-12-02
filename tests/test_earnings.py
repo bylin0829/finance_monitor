@@ -12,6 +12,7 @@ from finance_monitor.ingest.earnings import (
     NasdaqCalendarSource,
     parse_edgar_earnings,
     parse_nasdaq_rows,
+    split_preliminary,
     update_earnings,
 )
 from finance_monitor.ingest.http import FetchError
@@ -221,3 +222,21 @@ def test_nasdaq_source_scans_weekdays_only():
     found = source.upcoming({"NVDA"}, date(2026, 12, 4), 5)  # 週五到下週二
     assert http.calls == ["2026-12-04", "2026-12-07", "2026-12-08"]
     assert len(found["NVDA"]) == 3
+
+
+def test_split_preliminary_drops_deliveries_and_preannouncements():
+    deliveries = datetime(2026, 10, 2, 13, 4, tzinfo=UTC)
+    earnings = datetime(2026, 10, 21, 20, 41, tzinfo=UTC)
+    next_deliveries = datetime(2027, 1, 4, 13, 0, tzinfo=UTC)
+    next_estimate = datetime(2027, 1, 27, 21, 30, tzinfo=UTC)
+    results, prelim = split_preliminary([deliveries, earnings, next_deliveries], [next_estimate])
+    assert results == [earnings]
+    assert prelim == [deliveries, next_deliveries]
+
+
+def test_preannouncement_written_earlier_is_removed(fresh_engine: Engine):
+    prelim = datetime(2026, 10, 20, 20, 44, tzinfo=UTC)
+    _run(fresh_engine, FakeEdgar([prelim]), FakeNasdaq({}))  # 當時只看到預告
+    actual = datetime(2026, 11, 3, 21, 31, tzinfo=UTC)
+    _run(fresh_engine, FakeEdgar([prelim, actual]), FakeNasdaq({}))
+    assert _times(fresh_engine) == [actual]
