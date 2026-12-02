@@ -21,6 +21,7 @@ uv run finance-monitor tw-prices                      # 從最後一筆資料往
 uv run finance-monitor market-prices                  # 因子代理指標與隔夜指標（約 10 秒，整段重抓）
 uv run finance-monitor import-prices idx:SCFI scfi.csv # 匯入另外取得的歷史（欄位 date、close）
 uv run finance-monitor news                           # 擷取一次新聞（GDELT 與 RSS；--only gdelt|rss）
+uv run finance-monitor calendar                       # 同步經濟行事曆排程（CPI、非農需要 FRED_API_KEY）
 uv run finance-monitor scheduler   # 啟動排程
 
 uv run pytest                                          # 全部測試；資料庫測試自動用暫存目錄的 SQLite 檔
@@ -48,6 +49,7 @@ uv run alembic revision --autogenerate -m "說明"        # 改 models.py 後產
 - `src/finance_monitor/ingest/market_sources.py`、`market_prices.py`：市場指標的來源與寫入。每個序列一個請求拿整段歷史，每次整段重抓（Yahoo 的還原價會整段改變）。FRED 對自訂 User-Agent 的 Python 請求不回應，要用 httpx 預設值。
 - `seeds/news_watchlist.csv`、`seeds/news_feeds.csv`：新聞的關鍵字名單（比對標題，`=` 開頭的詞區分大小寫）與官方 RSS 清單。`user_agent=contact` 的 feed（SEC、BLS）要在 .env 設 CONTACT_EMAIL 才會抓。
 - `src/finance_monitor/ingest/news.py`、`gdelt.py`、`rss.py`：新聞的去重與寫入、GKG 原始檔輪詢、RSS 輪詢。first_seen_at 一律是系統實際看到的時間。
+- `src/finance_monitor/ingest/calendar.py`：經濟行事曆的指標清單（`INDICATORS`）與各來源。未來的排程改期時會刪除舊列，但有實際值或被事件、劇本引用的不刪。
 - `src/finance_monitor/ingest/tw_sources.py`：證交所與櫃買中心的介面與解析。欄位一律依名稱取值（兩個交易所都改過欄位）。證交所限速每 3 秒一個請求，不要調快，否則會被暫時封鎖 IP。
 - `src/finance_monitor/ingest/tw_prices.py`：行情寫入、斷點續抓與 adj_close。adj_close 由 `price_adjustments`（交易所公告的參考價）往回調整算出，只能用來算報酬；還原後單日漲跌超過 11% 會警告，通常是漏了價格調整。
 - 測試：`tests/conftest.py` 的 `migrated_engine` 在 pytest 暫存目錄建新的 SQLite 檔並升級到最新 migration，不會碰到正式資料庫；`fresh_engine` 每個測試各給一個全新的資料庫。擷取的測試用假的來源，不連網。
