@@ -144,6 +144,18 @@ def import_prices(
 
 
 @app.command()
+def calendar() -> None:
+    """同步經濟行事曆的官方發布排程（美國 CPI、非農、GDP、PCE、ISM 製造業、FOMC）。"""
+    from finance_monitor.ingest.calendar import daily_update
+
+    summary = daily_update()
+    for code, n in summary.added.items():
+        typer.echo(f"{code}: 新增 {n}、刪除 {summary.removed[code]}")
+    for code, reason in summary.skipped.items():
+        typer.echo(f"{code}: 略過（{reason}）", err=True)
+
+
+@app.command()
 def news(
     only: Annotated[str | None, typer.Option(help="只跑 gdelt 或 rss")] = None,
 ) -> None:

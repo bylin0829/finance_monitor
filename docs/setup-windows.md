@@ -38,6 +38,14 @@ uv run finance-monitor news   # 擷取一次：GDELT 最近 1 小時與所有官
 
 排程每 5 分鐘輪詢一次 GDELT 與 RSS。SEC 申報與 BLS 的 RSS 要求在 User-Agent 附聯絡信箱：在 `.env` 設定 `CONTACT_EMAIL=你的信箱` 才會抓，沒設定就略過。關鍵字名單在 `seeds/news_watchlist.csv`，命中太多雜訊時可以加排除詞。
 
+## 4. 經濟行事曆
+
+```powershell
+uv run finance-monitor calendar   # 同步美國 CPI、非農、GDP、PCE、ISM 製造業與 FOMC 的發布排程
+```
+
+CPI 與非農的排程來自 FRED，需要免費的 API 金鑰：到 https://fred.stlouisfed.org/docs/api/api_key.html 申請後，在 `.env` 設定 `FRED_API_KEY=金鑰`。沒設定時這兩個指標會略過，其他照常同步。排程每天台北 07:00 自動同步。
+
 ## 備份
 
 先停掉排程與網站，再複製 `data/` 整個資料夾。執行中複製可能拿到不完整的檔案；需要在執行中備份時，用：
