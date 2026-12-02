@@ -46,6 +46,15 @@ uv run finance-monitor calendar   # 同步美國 CPI、非農、GDP、PCE、ISM 
 
 CPI 與非農的排程來自 FRED，需要免費的 API 金鑰：到 https://fred.stlouisfed.org/docs/api/api_key.html 申請後，在 `.env` 設定 `FRED_API_KEY=金鑰`。沒設定時這兩個指標會略過，其他照常同步。排程每天台北 07:00 自動同步。
 
+### 大廠財報日
+
+```powershell
+uv run finance-monitor universe-sync   # 先把 30 家國際大廠寫入 entities
+uv run finance-monitor earnings        # 同步財報日：歷史（SEC 8-K）與未來 60 天（Nasdaq）
+```
+
+歷史財報日要用 SEC EDGAR，需要在 `.env` 設定 `CONTACT_EMAIL`（沒設定就只抓 Nasdaq 的未來日期）。未來日期是預估時間，公司送出 8-K 後會自動換成實際時間。三星、SK hynix、Maersk、Hapag-Lloyd、Adidas、Airbus 沒有美國掛牌，ASML 與 GlobalFoundries 不送 8-K，這幾家目前沒有歷史資料。排程每天台北 07:10 自動同步。
+
 ## 備份
 
 先停掉排程與網站，再複製 `data/` 整個資料夾。執行中複製可能拿到不完整的檔案；需要在執行中備份時，用：

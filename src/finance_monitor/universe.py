@@ -1,6 +1,7 @@
 """要追蹤的標的：版控裡的兩份 CSV 是唯一來源，同步到 assets 表。
 
 - seeds/tw_universe.csv：台股股票池與台股指數。由 scripts/build_tw_universe.py 產生，可手動修改。
+- seeds/intl_companies.csv：第一版的 30 家國際大廠，寫入 entities（type = company）。
 - seeds/market_assets.csv：因子代理指標與隔夜指標（美債、匯率、油價、VIX、
   費半、滬深 300、SCFI、ADR），source／source_code 指定從哪裡抓。
 
@@ -18,12 +19,13 @@ from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.orm import Session
 
 from finance_monitor.config import ROOT
-from finance_monitor.db.models import ASSET_TYPES, Asset
+from finance_monitor.db.models import ASSET_TYPES, Asset, Entity
 
 log = logging.getLogger(__name__)
 
 UNIVERSE_CSV = ROOT / "seeds" / "tw_universe.csv"
 MARKET_ASSETS_CSV = ROOT / "seeds" / "market_assets.csv"
+COMPANIES_CSV = ROOT / "seeds" / "intl_companies.csv"
 ASSET_COLUMNS = ("id", "asset_type", "code", "name", "market", "timezone")
 TW_MARKETS = ("TWSE", "TPEx")
 MARKET_SOURCES = ("fred", "yahoo", "csindex", "cbc", "sse")
@@ -103,3 +105,44 @@ def sync_assets(session: Session, rows: list[dict[str, str]]) -> SyncResult:
     if not_in_csv:
         log.warning("資料庫有、CSV 沒有的標的（保留不刪）：%s", ", ".join(not_in_csv))
     return SyncResult(added, updated, not_in_csv)
+
+
+@dataclass(frozen=True)
+class Company:
+    id: str
+    name: str
+    aliases: list[str]
+    us_ticker: str | None
+    cik: str | None  # 送 8-K 的公司才有；財報日歷史由 SEC EDGAR 取得
+
+
+def read_companies(path: Path = COMPANIES_CSV) -> list[Company]:
+    """國際大廠名單。id 與 seeds/news_feeds.csv 的 entity 欄一致。note 欄只給人看。"""
+    with path.open(encoding="utf-8", newline="") as f:
+        rows = [{k: (v or "").strip() for k, v in row.items()} for row in csv.DictReader(f)]
+    companies, seen = [], set()
+    for i, row in enumerate(rows, start=2):
+        if not row.get("id") or not row.get("name"):
+            raise ValueError(f"{path.name} 第 {i} 行缺少 id 或 name")
+        if row["id"] in seen:
+            raise ValueError(f"{path.name} 第 {i} 行 id 重複：{row['id']}")
+        seen.add(row["id"])
+        if row["cik"] and not (row["cik"].isdigit() and len(row["cik"]) == 10):
+            raise ValueError(f"{path.name} 第 {i} 行 cik 必須是 10 位數字：{row['cik']}")
+        aliases = [a for a in row["aliases"].split("|") if a]
+        companies.append(
+            Company(row["id"], row["name"], aliases, row["us_ticker"] or None, row["cik"] or None)
+        )
+    return companies
+
+
+def sync_companies(session: Session, companies: list[Company]) -> None:
+    """寫入 entities。名稱、別名與美股代碼以 CSV 為準；資料庫多出來的實體不動。"""
+    for c in companies:
+        values = {"name": c.name, "aliases": c.aliases, "us_ticker": c.us_ticker}
+        stmt = insert(Entity).values(id=c.id, type="company", **values)
+        session.execute(
+            stmt.on_conflict_do_update(
+                index_elements=["id"], set_={k: stmt.excluded[k] for k in values}
+            )
+        )
