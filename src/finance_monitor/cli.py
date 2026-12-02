@@ -1,4 +1,5 @@
 import logging
+from pathlib import Path
 from typing import Annotated
 
 import typer
@@ -43,16 +44,20 @@ def db_check() -> None:
 
 @app.command("universe-sync")
 def universe_sync() -> None:
-    """把 seeds/tw_universe.csv 的股票池與台股指數寫入 assets 表。"""
+    """把 9 個因子寫入 entities，再把 seeds/ 的兩份 CSV（台股股票池、市場指標）寫入 assets。"""
     from sqlalchemy.orm import Session
 
     from finance_monitor.db import get_engine
-    from finance_monitor.universe import UNIVERSE_CSV, read_universe, sync_assets
+    from finance_monitor.factors import FACTORS, sync_factors
+    from finance_monitor.universe import read_market_assets, read_universe, sync_assets
 
-    rows = read_universe()
+    tw_rows, market_rows = read_universe(), read_market_assets()
     with Session(get_engine()) as session, session.begin():
-        result = sync_assets(session, rows)
-    typer.echo(f"{UNIVERSE_CSV.name}：{len(rows)} 個標的")
+        sync_factors(session)
+        result = sync_assets(session, tw_rows + market_rows)
+    typer.echo(
+        f"因子 {len(FACTORS)} 個；台股 {len(tw_rows)} 個標的、市場指標 {len(market_rows)} 個"
+    )
     typer.echo(f"新增 {len(result.added)}、更新 {len(result.updated)}")
     if result.not_in_csv:
         typer.echo(f"資料庫有、CSV 沒有（保留不刪）：{', '.join(result.not_in_csv)}")
@@ -95,6 +100,47 @@ def tw_prices(
         typer.echo(f"還原後單日漲跌超過 {job.MAX_DAILY_MOVE:.0%}，請確認是否漏了價格調整：")
         for jump in summary.jumps:
             typer.echo(f"  {jump}")
+
+
+@app.command("market-prices")
+def market_prices(
+    start: Annotated[str | None, typer.Option(help="起始日 YYYY-MM-DD，預設 2023-01-01")] = None,
+    end: Annotated[str | None, typer.Option(help="結束日 YYYY-MM-DD，預設今天（台北）")] = None,
+) -> None:
+    """抓因子代理指標與隔夜指標（FRED、Yahoo、中證指數、央行、上海航運交易所）。"""
+    from datetime import date
+
+    from finance_monitor.clock import taipei_today
+    from finance_monitor.db import get_engine
+    from finance_monitor.ingest import market_prices as job
+    from finance_monitor.ingest.tw_prices import DEFAULT_HISTORY_START
+
+    summary = job.update_market_prices(
+        date.fromisoformat(start) if start else DEFAULT_HISTORY_START,
+        date.fromisoformat(end) if end else taipei_today(),
+        engine=get_engine(),
+    )
+    for asset_id, n in summary.rows.items():
+        typer.echo(f"{asset_id}: {n} 筆")
+    for asset_id, error in summary.failed.items():
+        typer.echo(f"{asset_id}: 失敗 {error}", err=True)
+    if summary.failed:
+        raise typer.Exit(1)
+
+
+@app.command("import-prices")
+def import_prices(
+    asset_id: Annotated[str, typer.Argument(help="assets.id，例如 idx:SCFI")],
+    path: Annotated[
+        Path, typer.Argument(help="CSV，欄位 date、close（可加 open、high、low、volume）")
+    ],
+) -> None:
+    """從 CSV 匯入某個標的的歷史行情，已有的日期會被覆蓋。"""
+    from finance_monitor.db import get_engine
+    from finance_monitor.ingest.market_prices import import_prices_csv
+
+    n = import_prices_csv(get_engine(), asset_id, path)
+    typer.echo(f"{asset_id}: 匯入 {n} 筆")
 
 
 @app.command()

@@ -22,6 +22,12 @@ def _tw_prices_daily() -> None:
     daily_update()
 
 
+def _market_prices_daily() -> None:
+    from finance_monitor.ingest.market_prices import daily_update
+
+    daily_update()
+
+
 @dataclass(frozen=True)
 class JobSpec:
     id: str
@@ -36,6 +42,13 @@ JOBS: list[JobSpec] = [
         "tw_prices_daily",
         _tw_prices_daily,
         CronTrigger(day_of_week="mon-fri", hour=8, minute=0, timezone=UTC),
+    ),
+    # 美股 16:00（美東）收盤後、台股開盤前：台北 06:30 = UTC 22:30。
+    # 每天都跑：SCFI 週五公布，FRED 與央行資料常晚一兩天才更新，整段重抓會自動補上。
+    JobSpec(
+        "market_prices_daily",
+        _market_prices_daily,
+        CronTrigger(hour=22, minute=30, timezone=UTC),
     ),
 ]
 

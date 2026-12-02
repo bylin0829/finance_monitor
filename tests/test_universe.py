@@ -6,7 +6,7 @@ from sqlalchemy.orm import Session
 
 from finance_monitor.db.models import Asset
 from finance_monitor.ingest.tw_prices import INDEX_ASSET_IDS
-from finance_monitor.universe import read_universe, sync_assets
+from finance_monitor.universe import read_market_assets, read_universe, sync_assets
 
 
 def test_checked_in_universe_is_valid():
@@ -58,3 +58,22 @@ def test_sync_adds_updates_and_keeps_removed(fresh_engine: Engine):
     with Session(fresh_engine) as session:
         names = {r.id: r.name for r in session.execute(select(Asset.id, Asset.name))}
     assert names == {"tw:2330": "台灣積體電路", "tw:2317": "鴻海"}
+
+
+def test_checked_in_market_assets_are_valid():
+    rows = read_market_assets()
+    sources = {r["id"]: r["source"] for r in rows}
+    # spec 的隔夜指標：4 檔 ADR、費城半導體、那斯達克 100
+    assert {"adr:TSM", "adr:UMC", "adr:ASX", "adr:CHT", "idx:SOX", "idx:NDX"} <= set(sources)
+    assert sources["fx:USDTWD"] == "cbc"
+
+
+def test_market_assets_reject_unknown_source(tmp_path: Path):
+    path = tmp_path / "m.csv"
+    path.write_text(
+        "id,asset_type,code,name,market,timezone,entity_id,source,source_code\n"
+        "idx:X,index,X,x,US,America/New_York,,stooq,^x\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError, match="source"):
+        read_market_assets(path)

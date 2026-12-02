@@ -15,9 +15,11 @@ cp .env.example .env               # 第一次：建立設定檔（可不改，�
 uv sync                            # 安裝相依套件
 uv run alembic upgrade head        # 套用 migration
 uv run finance-monitor db-check    # 確認資料庫檔案、SQLite 版本與 migration 版本
-uv run finance-monitor universe-sync                  # 股票池 CSV 寫入 assets 表
+uv run finance-monitor universe-sync                  # 因子寫入 entities；兩份 seeds CSV 寫入 assets
 uv run finance-monitor tw-prices --start 2023-01-01   # 第一次回補台股行情（約兩小時，中斷後重跑會續抓）
 uv run finance-monitor tw-prices                      # 從最後一筆資料往回 10 天更新（排程每天也會跑）
+uv run finance-monitor market-prices                  # 因子代理指標與隔夜指標（約 10 秒，整段重抓）
+uv run finance-monitor import-prices idx:SCFI scfi.csv # 匯入另外取得的歷史（欄位 date、close）
 uv run finance-monitor scheduler   # 啟動排程
 
 uv run pytest                                          # 全部測試；資料庫測試自動用暫存目錄的 SQLite 檔
@@ -41,6 +43,8 @@ uv run alembic revision --autogenerate -m "說明"        # 改 models.py 後產
 - `relations` 的觸發器逐欄列出「不能改的欄位」；替 `relations` 加欄位時要重建觸發器，`test_relations_trigger_locks_every_column` 會檢查。
 - SQLite 同一時間只有一個寫入者：寫入交易要短，大量回補分批 commit。
 - `seeds/tw_universe.csv`：股票池（0050＋0051 成分股＋spec 大廠名單的候選台股）與兩個台股指數，是股票池的唯一來源。由 `scripts/build_tw_universe.py` 產生，可手動改；改完執行 `universe-sync`。新加入的個股要用 `tw-prices --start ... --force` 回補歷史。
+- `seeds/market_assets.csv`：因子代理指標與隔夜指標，`source`／`source_code` 指定來源（fred、yahoo、csindex、cbc、sse）。因子的代理指標用 `entity_id` 指向因子；9 個因子代碼在 `factors.py`，是固定分類。
+- `src/finance_monitor/ingest/market_sources.py`、`market_prices.py`：市場指標的來源與寫入。每個序列一個請求拿整段歷史，每次整段重抓（Yahoo 的還原價會整段改變）。FRED 對自訂 User-Agent 的 Python 請求不回應，要用 httpx 預設值。
 - `src/finance_monitor/ingest/tw_sources.py`：證交所與櫃買中心的介面與解析。欄位一律依名稱取值（兩個交易所都改過欄位）。證交所限速每 3 秒一個請求，不要調快，否則會被暫時封鎖 IP。
 - `src/finance_monitor/ingest/tw_prices.py`：行情寫入、斷點續抓與 adj_close。adj_close 由 `price_adjustments`（交易所公告的參考價）往回調整算出，只能用來算報酬；還原後單日漲跌超過 11% 會警告，通常是漏了價格調整。
 - 測試：`tests/conftest.py` 的 `migrated_engine` 在 pytest 暫存目錄建新的 SQLite 檔並升級到最新 migration，不會碰到正式資料庫；`fresh_engine` 每個測試各給一個全新的資料庫。擷取的測試用假的來源，不連網。
