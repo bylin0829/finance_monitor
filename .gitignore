@@ -6,3 +6,6 @@ __pycache__/
 dist/
 .env
 data/
+.gh/
+.claude/
+.vscode/
