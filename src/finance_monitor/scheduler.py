@@ -41,6 +41,12 @@ def _earnings_daily() -> None:
     daily_update()
 
 
+def _index_weights_daily() -> None:
+    from finance_monitor.ingest.index_weights import update_index_weights
+
+    update_index_weights()
+
+
 def _exposures_daily() -> None:
     from finance_monitor import baseline, exposures
 
@@ -99,6 +105,10 @@ JOBS: list[JobSpec] = [
     JobSpec("calendar_daily", _calendar_daily, CronTrigger(hour=23, minute=0, timezone=UTC)),
     # 大廠財報日每天同步一次，排在行事曆之後：台北 07:10 = UTC 23:10
     JobSpec("earnings_daily", _earnings_daily, CronTrigger(hour=23, minute=10, timezone=UTC)),
+    # 期交所的加權指數權重只有最新一天，每天抓一次累積：台北 07:20 = UTC 23:20
+    JobSpec(
+        "index_weights_daily", _index_weights_daily, CronTrigger(hour=23, minute=20, timezone=UTC)
+    ),
     # 因子敏感度與照抄隔夜基準每月一版；每天檢查一次，月底過 10 天（等 FRED 補齊）才估。
     # 排在市場指標（UTC 22:30）之後：台北 07:30 = UTC 23:30
     JobSpec("exposures_daily", _exposures_daily, CronTrigger(hour=23, minute=30, timezone=UTC)),

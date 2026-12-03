@@ -58,10 +58,13 @@ uv run finance-monitor earnings        # 同步財報日：歷史（SEC 8-K）�
 ## 5. 因子敏感度與照抄隔夜基準
 
 ```powershell
-uv run finance-monitor exposures   # 估計每檔台股對 9 個因子的敏感度與照抄隔夜基準係數（每月一版）
+uv run finance-monitor index-weights   # 期交所加權指數成分股權重（異常報酬扣除個股本身時用）
+uv run finance-monitor exposures       # 估計每檔台股對 9 個因子的敏感度與照抄隔夜基準係數（每月一版）
 ```
 
 要先回補台股行情與市場指標。第一次會回推每個月的版本（因子從 2024-01、基準從 2024-07 起），約 10 秒；之後排程每天台北 07:30 檢查，月底過 10 天才估新的一版。FREIGHT（SCFI）要累積滿 52 週才有敏感度，在那之前會顯示略過。
+
+期交所的權重頁只有最新一天，排程每天台北 07:20 抓一次累積。第一次執行 `exposures` 前先跑一次 `index-weights`，否則上市個股的異常報酬不會扣除個股本身。
 
 ## 備份
 

@@ -30,7 +30,7 @@ from sqlalchemy import Engine, select
 from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.orm import Session
 
-from finance_monitor.abnormal import BETA_WINDOW, abnormal_returns, market_index_id
+from finance_monitor.abnormal import BETA_WINDOW, load_abnormal_returns
 from finance_monitor.clock import taipei_today
 from finance_monitor.db.models import Asset, FactorExposure
 from finance_monitor.exposures import (
@@ -42,7 +42,6 @@ from finance_monitor.exposures import (
     load_series,
     month_ends,
     regress,
-    stock_returns,
 )
 from finance_monitor.universe import adr_underlyings
 
@@ -126,9 +125,8 @@ def update_baseline(
                 select(Asset.id, Asset.market).where(Asset.asset_type == "tw_stock")
             )
         }
-        indexes = sorted({market_index_id(m) for m in stocks.values()} | {CALENDAR_ASSET})
         regressor_ids = [*COMMON_REGRESSORS, *sorted(set(adr_of.values()))]
-        series = load_series(session, [*indexes, *regressor_ids, *stocks])
+        series = load_series(session, [CALENDAR_ASSET, *regressor_ids])
         done = {
             (model, window_end)
             for model, window_end in session.execute(
@@ -137,9 +135,10 @@ def update_baseline(
                 .distinct()
             )
         }
-    tw_dates = [d for d, _ in series.get(CALENDAR_ASSET, [])]
-    if len(tw_dates) <= WINDOW + BETA_WINDOW:
-        raise RuntimeError(f"{CALENDAR_ASSET} 只有 {len(tw_dates)} 天行情，先回補台股行情")
+        tw_dates = [d for d, _ in series.get(CALENDAR_ASSET, [])]
+        if len(tw_dates) <= WINDOW + BETA_WINDOW:
+            raise RuntimeError(f"{CALENDAR_ASSET} 只有 {len(tw_dates)} 天行情，先回補台股行情")
+        stock_data = load_abnormal_returns(session, stocks, tw_dates)
 
     missing_adr = sorted(a for a in adr_of if a not in stocks)
     if missing_adr:
@@ -152,15 +151,7 @@ def update_baseline(
             )
         else:
             summary.skipped[regressor_id] = "沒有行情"
-    market_returns = {i: stock_returns(series.get(i, []), tw_dates) for i in indexes}
-    raw = {a: stock_returns(series[a], tw_dates) for a in stocks if series.get(a)}
-    targets = {
-        MODEL: {
-            a: abnormal_returns(r, market_returns[market_index_id(stocks[a])])
-            for a, r in raw.items()
-        },
-        RAW_MODEL: raw,
-    }
+    targets = {MODEL: stock_data.abnormal, RAW_MODEL: stock_data.returns}
 
     # 異常報酬的 β 要再往前 BETA_WINDOW 天，所以第一版比因子晚
     for window_end in month_ends(tw_dates, today=today, history=WINDOW + BETA_WINDOW):

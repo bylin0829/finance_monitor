@@ -175,6 +175,15 @@ def earnings() -> None:
         typer.echo(f"{code}: 略過（{reason}）", err=True)
 
 
+@app.command("index-weights")
+def index_weights() -> None:
+    """抓期交所的加權指數成分股權重（只有最新一天；異常報酬扣除個股本身時用）。"""
+    from finance_monitor.ingest.index_weights import update_index_weights
+
+    day, written = update_index_weights()
+    typer.echo(f"{day}：新增 {written} 筆")
+
+
 @app.command()
 def exposures() -> None:
     """估計因子敏感度與「照抄隔夜」基準係數（每月一版，補齊所有還沒估過的月份；

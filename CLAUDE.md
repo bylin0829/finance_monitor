@@ -23,6 +23,7 @@ uv run finance-monitor import-prices idx:SCFI scfi.csv # 匯入另外取得的�
 uv run finance-monitor news                           # 擷取一次新聞（GDELT 與 RSS；--only gdelt|rss）
 uv run finance-monitor calendar                       # 同步經濟行事曆排程（CPI、非農需要 FRED_API_KEY）
 uv run finance-monitor earnings                       # 同步 30 家國際大廠財報日（EDGAR 8-K 歷史＋Nasdaq 未來 60 天；歷史需要 CONTACT_EMAIL）
+uv run finance-monitor index-weights                  # 期交所加權指數權重（只有最新一天，排程每天累積）
 uv run finance-monitor exposures                      # 估計因子敏感度與照抄隔夜基準係數（每月一版，補齊還沒估過的月份；約 10 秒）
 uv run finance-monitor scheduler   # 啟動排程
 
@@ -54,7 +55,7 @@ uv run alembic revision --autogenerate -m "說明"        # 改 models.py 後產
 - `src/finance_monitor/ingest/calendar.py`：經濟行事曆的指標清單（`INDICATORS`）與各來源。未來的排程改期時會刪除舊列，但有實際值或被事件、劇本引用的不刪。
 - `seeds/intl_companies.csv`、`src/finance_monitor/ingest/earnings.py`：30 家國際大廠（id 與 news_feeds 的 entity 欄一致；`universe-sync` 寫入 entities）與財報日。8-K 送件時間取代預估日期（前後 3 天內視為同一場，`sync_indicator` 的 `superseded_by`）；Nasdaq 只涵蓋 60 天，更晚的未來排程不刪（`confirmed_until`）。cik 空白的公司不抓 EDGAR。30 天內後面還有另一筆 2.02 的是預告或交車數（`split_preliminary`），不算財報日。
 - `src/finance_monitor/exposures.py`：因子敏感度（factor_exposures，model = factor）。ρ、β 以因子方向為準（RISK 已對 VIX 取負號），不是以 regressor_id 指標為準。對齊用指標水準相減，美國時段因子取「日期早於 t」的最後一筆。只存 |t| ≥ 2；每月最後一個台股交易日一版，月底過 10 天才估；回測只能用 window_end + 10 天早於事件的版本，一律經過 `exposures_as_of`。
-- `src/finance_monitor/abnormal.py`：異常報酬（上市對加權指數、上櫃對櫃買指數，β 用 t 之前 120 天），基準係數與之後的回測共用。
+- `src/finance_monitor/abnormal.py`：異常報酬（上市對「扣除自身的加權指數」、上櫃對櫃買指數，β 用 t 之前 120 天），基準係數與之後的回測都經過 `load_abnormal_returns`。權重來自 `index_weights`（`ingest/index_weights.py` 抓期交所），沒有快照的日子依股價與指數漲跌推算。
 - `src/finance_monitor/baseline.py`：「照抄隔夜」基準係數，費半、那斯達克 100 與個股本身的 ADR 對異常報酬（model = baseline，門檻與已反映程度用這組）和原始報酬（baseline_raw，只在回測報告對照）各迴歸一次。不論 t 值都存；`predict` 只用 |t| 最大的那一個指標。版本規則同因子，但要多 120 天歷史，第一版是 2024-07。
 - `src/finance_monitor/ingest/tw_sources.py`：證交所與櫃買中心的介面與解析。欄位一律依名稱取值（兩個交易所都改過欄位）。證交所限速每 3 秒一個請求，不要調快，否則會被暫時封鎖 IP。
 - `src/finance_monitor/ingest/tw_prices.py`：行情寫入、斷點續抓與 adj_close。adj_close 由 `price_adjustments`（交易所公告的參考價）往回調整算出，只能用來算報酬；還原後單日漲跌超過 11% 會警告，通常是漏了價格調整。

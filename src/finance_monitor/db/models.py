@@ -258,6 +258,21 @@ class PriceAdjustment(Base):
     source: Mapped[str] = mapped_column(Text)
 
 
+class IndexWeight(Base):
+    """個股在大盤指數的市值權重（0–1）。異常報酬用「扣除該股本身的大盤」時需要（spec v0.13）。
+
+    來源是期交所每天公布的加權指數成分股權重；只存股票池裡的個股。
+    """
+
+    __tablename__ = "index_weights"
+    __table_args__ = (CheckConstraint("weight >= 0 AND weight <= 1", name="weight_range"),)
+
+    index_id: Mapped[str] = mapped_column(ForeignKey("assets.id"), primary_key=True)
+    asset_id: Mapped[str] = mapped_column(ForeignKey("assets.id"), primary_key=True)
+    date: Mapped[dt.date] = mapped_column(Date, primary_key=True)
+    weight: Mapped[float] = mapped_column(Double)
+
+
 class FactorExposure(Base):
     """資產對迴歸變數的敏感度。只新增不覆蓋，用 window_end 區分版本。
 
