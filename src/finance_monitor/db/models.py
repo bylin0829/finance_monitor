@@ -45,7 +45,7 @@ ASSET_TYPES = ("tw_stock", "index", "fx", "rate", "commodity", "adr", "future")
 SURPRISE_SOURCES = ("consensus", "market_implied", "guidance", "llm")
 CREDIBILITY = ("A", "B", "C")
 CONFIDENCE = ("high", "medium", "low")
-EXPOSURE_MODELS = ("factor", "baseline")
+EXPOSURE_MODELS = ("factor", "baseline", "baseline_raw")
 CALENDAR_KINDS = ("data", "central_bank", "earnings")
 SCENARIOS = ("above", "below")
 VERDICTS = ("agree", "disagree")
@@ -262,7 +262,8 @@ class FactorExposure(Base):
     """資產對迴歸變數的敏感度。只新增不覆蓋，用 window_end 區分版本。
 
     model = factor：regressor 是因子的代理指標（assets.entity_id 為該因子）。
-    model = baseline：「照抄隔夜」基準，regressor 是隔夜指標（ADR、費城半導體、那斯達克 100）。
+    model = baseline：「照抄隔夜」基準，regressor 是隔夜指標（ADR、費城半導體、那斯達克 100），
+    被解釋變數是異常報酬。baseline_raw 是同一組指標對原始報酬的係數，只在回測報告對照用。
     """
 
     __tablename__ = "factor_exposures"

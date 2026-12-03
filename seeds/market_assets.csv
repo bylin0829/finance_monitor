@@ -1,14 +1,14 @@
-id,asset_type,code,name,market,timezone,entity_id,source,source_code,note
-rate:US10Y,rate,US10Y,美國 10 年期公債殖利率,US,America/New_York,US_RATE,fred,DGS10,單位是百分比；因子用日變動（基點）
-fx:USD_BROAD,fx,USD_BROAD,美元廣義指數,US,America/New_York,USD,fred,DTWEXBGS,
-fx:USDTWD,fx,USDTWD,美元兌新台幣,TW,Asia/Taipei,TWD,cbc,新台幣NTD/USD,央行公布的台北 16:00 銀行間匯率；數值上升 = 新台幣貶值
-cmd:BRENT,commodity,BRENT,布蘭特原油現貨,GLOBAL,Europe/London,OIL,fred,DCOILBRENTEU,
-idx:VIX,index,VIX,CBOE 波動率指數,US,America/Chicago,RISK,fred,VIXCLS,因子 RISK 取負號
-idx:NDX,index,NDX,那斯達克 100 指數,US,America/New_York,US_TECH,fred,NASDAQ100,
-idx:SOX,index,SOX,費城半導體指數,US,America/New_York,SEMI,yahoo,^SOX,
-idx:CSI300,index,CSI300,滬深 300 指數,CN,Asia/Shanghai,CHINA,csindex,000300,中證指數公司官方日線
-idx:SCFI,index,SCFI,上海出口集裝箱運價指數,CN,Asia/Shanghai,FREIGHT,sse,scfi,週資料；免費來源只有本週與上週，從 2026-12 起累積，歷史可用 import-prices 匯入
-adr:TSM,adr,TSM,台積電 ADR,US,America/New_York,,yahoo,TSM,
-adr:UMC,adr,UMC,聯電 ADR,US,America/New_York,,yahoo,UMC,
-adr:ASX,adr,ASX,日月光投控 ADR,US,America/New_York,,yahoo,ASX,
-adr:CHT,adr,CHT,中華電 ADR,US,America/New_York,,yahoo,CHT,
+id,asset_type,code,name,market,timezone,entity_id,tw_asset_id,source,source_code,note
+rate:US10Y,rate,US10Y,美國 10 年期公債殖利率,US,America/New_York,US_RATE,,fred,DGS10,單位是百分比；因子用日變動（基點）
+fx:USD_BROAD,fx,USD_BROAD,美元廣義指數,US,America/New_York,USD,,fred,DTWEXBGS,
+fx:USDTWD,fx,USDTWD,美元兌新台幣,TW,Asia/Taipei,TWD,,cbc,新台幣NTD/USD,央行公布的台北 16:00 銀行間匯率；數值上升 = 新台幣貶值
+cmd:BRENT,commodity,BRENT,布蘭特原油現貨,GLOBAL,Europe/London,OIL,,fred,DCOILBRENTEU,
+idx:VIX,index,VIX,CBOE 波動率指數,US,America/Chicago,RISK,,fred,VIXCLS,因子 RISK 取負號
+idx:NDX,index,NDX,那斯達克 100 指數,US,America/New_York,US_TECH,,fred,NASDAQ100,
+idx:SOX,index,SOX,費城半導體指數,US,America/New_York,SEMI,,yahoo,^SOX,
+idx:CSI300,index,CSI300,滬深 300 指數,CN,Asia/Shanghai,CHINA,,csindex,000300,中證指數公司官方日線
+idx:SCFI,index,SCFI,上海出口集裝箱運價指數,CN,Asia/Shanghai,FREIGHT,,sse,scfi,週資料；免費來源只有本週與上週，從 2026-12 起累積，歷史可用 import-prices 匯入
+adr:TSM,adr,TSM,台積電 ADR,US,America/New_York,,tw:2330,yahoo,TSM,
+adr:UMC,adr,UMC,聯電 ADR,US,America/New_York,,tw:2303,yahoo,UMC,
+adr:ASX,adr,ASX,日月光投控 ADR,US,America/New_York,,tw:3711,yahoo,ASX,
+adr:CHT,adr,CHT,中華電 ADR,US,America/New_York,,tw:2412,yahoo,CHT,

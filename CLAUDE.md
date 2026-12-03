@@ -23,7 +23,7 @@ uv run finance-monitor import-prices idx:SCFI scfi.csv # 匯入另外取得的�
 uv run finance-monitor news                           # 擷取一次新聞（GDELT 與 RSS；--only gdelt|rss）
 uv run finance-monitor calendar                       # 同步經濟行事曆排程（CPI、非農需要 FRED_API_KEY）
 uv run finance-monitor earnings                       # 同步 30 家國際大廠財報日（EDGAR 8-K 歷史＋Nasdaq 未來 60 天；歷史需要 CONTACT_EMAIL）
-uv run finance-monitor exposures                      # 估計因子敏感度（每月一版，補齊還沒估過的月份；約 6 秒）
+uv run finance-monitor exposures                      # 估計因子敏感度與照抄隔夜基準係數（每月一版，補齊還沒估過的月份；約 10 秒）
 uv run finance-monitor scheduler   # 啟動排程
 
 uv run pytest                                          # 全部測試；資料庫測試自動用暫存目錄的 SQLite 檔
@@ -37,7 +37,7 @@ uv run alembic revision --autogenerate -m "說明"        # 改 models.py 後產
 ## 程式結構
 
 - `src/finance_monitor/db/models.py`：所有資料表，對應規格「資料庫結構」一節。改表一定要同時產生 Alembic migration。
-- `migrations/versions/`：Alembic migration。只新增表的觸發器寫在 migration 的原生 SQL 裡，autogenerate 不會產生，新增同類表時要手動補。`tests/test_migrations.py::test_migration_matches_models` 會檢查 models 與 migration 是否一致。
+- `migrations/versions/`：Alembic migration。只新增表的觸發器寫在 migration 的原生 SQL 裡，autogenerate 不會產生，新增同類表時要手動補（0003 是 batch 改表後重建觸發器的範例）。`tests/test_migrations.py::test_migration_matches_models` 會檢查 models 與 migration 是否一致。
 - `alembic.ini` 只能用 ASCII：Alembic 在中文版 Windows 用 cp950 讀它，放中文會出錯。
 - `src/finance_monitor/scheduler.py`：排程工作在 `JOBS` 註冊；排程時區一律 UTC。
 - `src/finance_monitor/clock.py`：時間工具。存入資料庫的時間一律帶時區並轉成 UTC，`to_utc` 會拒絕沒有時區的時間；ruff 的 DTZ 規則也會擋下 naive datetime。
@@ -47,13 +47,15 @@ uv run alembic revision --autogenerate -m "說明"        # 改 models.py 後產
 - `relations` 的觸發器逐欄列出「不能改的欄位」；替 `relations` 加欄位時要重建觸發器，`test_relations_trigger_locks_every_column` 會檢查。
 - SQLite 同一時間只有一個寫入者：寫入交易要短，大量回補分批 commit。
 - `seeds/tw_universe.csv`：股票池（0050＋0051 成分股＋spec 大廠名單的候選台股）與兩個台股指數，是股票池的唯一來源。由 `scripts/build_tw_universe.py` 產生，可手動改；改完執行 `universe-sync`。新加入的個股要用 `tw-prices --start ... --force` 回補歷史。
-- `seeds/market_assets.csv`：因子代理指標與隔夜指標，`source`／`source_code` 指定來源（fred、yahoo、csindex、cbc、sse）。因子的代理指標用 `entity_id` 指向因子；9 個因子代碼在 `factors.py`，是固定分類。
+- `seeds/market_assets.csv`：因子代理指標與隔夜指標，`source`／`source_code` 指定來源（fred、yahoo、csindex、cbc、sse）。因子的代理指標用 `entity_id` 指向因子；9 個因子代碼在 `factors.py`，是固定分類。ADR 用 `tw_asset_id` 指向對應的台股（不寫入 assets，`universe.adr_underlyings` 讀取）。
 - `src/finance_monitor/ingest/market_sources.py`、`market_prices.py`：市場指標的來源與寫入。每個序列一個請求拿整段歷史，每次整段重抓（Yahoo 的還原價會整段改變）。FRED 對自訂 User-Agent 的 Python 請求不回應，要用 httpx 預設值。
 - `seeds/news_watchlist.csv`、`seeds/news_feeds.csv`：新聞的關鍵字名單（比對標題，`=` 開頭的詞區分大小寫）與官方 RSS 清單。`user_agent=contact` 的 feed（SEC、BLS）要在 .env 設 CONTACT_EMAIL 才會抓。
 - `src/finance_monitor/ingest/news.py`、`gdelt.py`、`rss.py`：新聞的去重與寫入、GKG 原始檔輪詢、RSS 輪詢。first_seen_at 一律是系統實際看到的時間。
 - `src/finance_monitor/ingest/calendar.py`：經濟行事曆的指標清單（`INDICATORS`）與各來源。未來的排程改期時會刪除舊列，但有實際值或被事件、劇本引用的不刪。
 - `seeds/intl_companies.csv`、`src/finance_monitor/ingest/earnings.py`：30 家國際大廠（id 與 news_feeds 的 entity 欄一致；`universe-sync` 寫入 entities）與財報日。8-K 送件時間取代預估日期（前後 3 天內視為同一場，`sync_indicator` 的 `superseded_by`）；Nasdaq 只涵蓋 60 天，更晚的未來排程不刪（`confirmed_until`）。cik 空白的公司不抓 EDGAR。30 天內後面還有另一筆 2.02 的是預告或交車數（`split_preliminary`），不算財報日。
-- `src/finance_monitor/exposures.py`：因子敏感度（factor_exposures，model = factor）。ρ、β 以因子方向為準（RISK 已對 VIX 取負號），不是以 regressor_id 指標為準。對齊用指標水準相減，美國時段因子取「日期早於 t」的最後一筆。只存 |t| ≥ 2；每月最後一個台股交易日一版，月底過 10 天才估；回測只能用 window_end + 10 天早於事件的版本。
+- `src/finance_monitor/exposures.py`：因子敏感度（factor_exposures，model = factor）。ρ、β 以因子方向為準（RISK 已對 VIX 取負號），不是以 regressor_id 指標為準。對齊用指標水準相減，美國時段因子取「日期早於 t」的最後一筆。只存 |t| ≥ 2；每月最後一個台股交易日一版，月底過 10 天才估；回測只能用 window_end + 10 天早於事件的版本，一律經過 `exposures_as_of`。
+- `src/finance_monitor/abnormal.py`：異常報酬（上市對加權指數、上櫃對櫃買指數，β 用 t 之前 120 天），基準係數與之後的回測共用。
+- `src/finance_monitor/baseline.py`：「照抄隔夜」基準係數，費半、那斯達克 100 與個股本身的 ADR 對異常報酬（model = baseline，門檻與已反映程度用這組）和原始報酬（baseline_raw，只在回測報告對照）各迴歸一次。不論 t 值都存；`predict` 只用 |t| 最大的那一個指標。版本規則同因子，但要多 120 天歷史，第一版是 2024-07。
 - `src/finance_monitor/ingest/tw_sources.py`：證交所與櫃買中心的介面與解析。欄位一律依名稱取值（兩個交易所都改過欄位）。證交所限速每 3 秒一個請求，不要調快，否則會被暫時封鎖 IP。
 - `src/finance_monitor/ingest/tw_prices.py`：行情寫入、斷點續抓與 adj_close。adj_close 由 `price_adjustments`（交易所公告的參考價）往回調整算出，只能用來算報酬；還原後單日漲跌超過 11% 會警告，通常是漏了價格調整。
 - 測試：`tests/conftest.py` 的 `migrated_engine` 在 pytest 暫存目錄建新的 SQLite 檔並升級到最新 migration，不會碰到正式資料庫；`fresh_engine` 每個測試各給一個全新的資料庫。擷取的測試用假的來源，不連網。
