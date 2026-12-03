@@ -82,14 +82,22 @@ def test_market_assets_reject_unknown_source(tmp_path: Path):
 def test_checked_in_agencies_and_tw_aliases_are_valid():
     from finance_monitor.factors import FACTOR_CODES
     from finance_monitor.graph import read_themes
-    from finance_monitor.universe import read_agencies, read_companies, read_tw_aliases
+    from finance_monitor.universe import (
+        read_agencies,
+        read_companies,
+        read_other_companies,
+        read_tw_aliases,
+    )
 
     agencies = read_agencies()
-    ids = [a.id for a in agencies]
+    others = read_other_companies()
+    assert {"OPENAI", "SOFTBANK"} <= {c.id for c in others}
+    ids = [a.id for a in agencies + others]
+    assert len(set(ids)) == len(ids)
     assert {"US", "CN", "FED", "US_COMMERCE"} <= set(ids)
     # id 不能和其他實體撞名（例：中國用 CN，因為 CHINA 是因子）
-    others = set(FACTOR_CODES) | {c.id for c in read_companies()} | {t.id for t in read_themes()}
-    assert not set(ids) & others
+    existing = set(FACTOR_CODES) | {c.id for c in read_companies()} | {t.id for t in read_themes()}
+    assert not set(ids) & existing
     aliases = read_tw_aliases()
     assert aliases["2330"][0] == "TSMC"
     codes = {r["code"] for r in read_universe() if r["asset_type"] == "tw_stock"}

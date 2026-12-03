@@ -18,7 +18,13 @@ from finance_monitor.extraction_eval import (
 )
 from finance_monitor.factors import FACTOR_CODES
 from finance_monitor.graph import read_themes
-from finance_monitor.universe import read_agencies, read_companies, read_universe, tw_entity_id
+from finance_monitor.universe import (
+    read_agencies,
+    read_companies,
+    read_other_companies,
+    read_universe,
+    tw_entity_id,
+)
 
 HEADER = (
     "id,source,published_at,title,summary,relevant,event_type,subjects,related,themes,"
@@ -36,7 +42,7 @@ def _known_ids() -> set[str]:
     tw = {tw_entity_id(r["code"]) for r in read_universe() if r["asset_type"] == "tw_stock"}
     return (
         {c.id for c in read_companies()}
-        | {a.id for a in read_agencies()}
+        | {a.id for a in read_agencies() + read_other_companies()}
         | {t.id for t in read_themes()}
         | set(FACTOR_CODES)
         | tw

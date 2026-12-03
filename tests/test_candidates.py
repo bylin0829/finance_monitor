@@ -5,7 +5,13 @@ from sqlalchemy.orm import Session
 
 from finance_monitor.candidates import MAX_CANDIDATES, EntityDictionary, EntityInfo
 from finance_monitor.graph import read_themes, sync_themes
-from finance_monitor.universe import read_agencies, read_companies, sync_agencies, sync_companies
+from finance_monitor.universe import (
+    read_agencies,
+    read_companies,
+    read_other_companies,
+    sync_agencies,
+    sync_companies,
+)
 
 DICT = EntityDictionary(
     [
@@ -52,7 +58,7 @@ def test_label_shows_aliases_without_markers():
 def test_from_db_reads_checked_in_entities(fresh_engine: Engine):
     with Session(fresh_engine) as session, session.begin():
         sync_companies(session, read_companies())
-        sync_agencies(session, read_agencies())
+        sync_agencies(session, read_agencies() + read_other_companies())
         sync_themes(session, read_themes())
     with Session(fresh_engine) as session:
         d = EntityDictionary.from_db(session)

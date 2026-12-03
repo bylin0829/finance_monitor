@@ -55,6 +55,7 @@ def universe_sync() -> None:
         read_agencies,
         read_companies,
         read_market_assets,
+        read_other_companies,
         read_tw_aliases,
         read_universe,
         sync_agencies,
@@ -65,14 +66,17 @@ def universe_sync() -> None:
 
     tw_rows, market_rows, companies = read_universe(), read_market_assets(), read_companies()
     agencies, tw_aliases = read_agencies(), read_tw_aliases()
+    others = read_other_companies()
     with Session(get_engine()) as session, session.begin():
         sync_factors(session)
         sync_companies(session, companies)
         sync_agencies(session, agencies)
+        sync_agencies(session, others)
         tw_rows = sync_tw_companies(session, tw_rows, tw_aliases)
         result = sync_assets(session, tw_rows + market_rows)
     typer.echo(
-        f"因子 {len(FACTORS)} 個；國際大廠 {len(companies)} 家；國家與機構 {len(agencies)} 個；"
+        f"因子 {len(FACTORS)} 個；國際大廠 {len(companies)} 家（另 {len(others)} 家其他公司）；"
+        f"國家與機構 {len(agencies)} 個；"
         f"台股 {len(tw_rows)} 個標的（{len(tw_aliases)} 家有英文名稱）、"
         f"市場指標 {len(market_rows)} 個"
     )
