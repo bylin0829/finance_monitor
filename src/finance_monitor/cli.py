@@ -176,6 +176,20 @@ def earnings() -> None:
 
 
 @app.command()
+def exposures() -> None:
+    """估計因子敏感度（每月一版，補齊所有還沒估過的月份；第一次會回推到 2024 年初）。"""
+    from finance_monitor.db import get_engine
+    from finance_monitor.exposures import update_exposures
+
+    summary = update_exposures(
+        get_engine(), progress=lambda end, n: typer.echo(f"{end}: 顯著 {n} 筆")
+    )
+    typer.echo(f"新增 {len(summary.versions)} 個版本、{summary.rows} 筆")
+    for code, reason in summary.skipped_factors.items():
+        typer.echo(f"{code}: 略過（{reason}）", err=True)
+
+
+@app.command()
 def news(
     only: Annotated[str | None, typer.Option(help="只跑 gdelt 或 rss")] = None,
 ) -> None:
