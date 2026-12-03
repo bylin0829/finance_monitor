@@ -93,6 +93,29 @@ uv run finance-monitor extract-eval --model claude-haiku-5-5 --title-only
 
 事件聚類用本機的文字向量模型（約 70MB），第一次執行時自動下載到 `data/models/`。
 
+## 8. 歷史回測
+
+```powershell
+uv run finance-monitor news-backfill --start 2024-07-01   # GDELT 歷史新聞；約 500 GB 下載、一天以上，中斷後重跑會續抓
+uv run finance-monitor events --backfill                  # 回補的新聞 → 事件（會先顯示則數，確認後才呼叫 API）
+uv run finance-monitor backtest                           # 報告寫到 eval/backtest/
+```
+
+基準係數從 2024-07 才有，所以從 2024-07-01 回補，樣本最多。
+
+## 9. 網站
+
+網站分兩個程序：後端（FastAPI，埠 8000）與前端（Next.js，埠 3000），都只聽本機。前端要先安裝 Node.js 22（https://nodejs.org/ 的 LTS 版）。
+
+```powershell
+uv run finance-monitor serve        # 後端，另開一個 PowerShell 視窗
+cd web
+npm install                         # 第一次
+npm run dev                         # 開發用；或 npm run build 後 npm run start
+```
+
+瀏覽器開 http://localhost:3000 。後端不在 8000 埠時，啟動前端前設定 `$env:NEXT_PUBLIC_API_BASE="http://127.0.0.1:埠號"`（`npm run build` 時就會寫進去）。
+
 ## 備份
 
 先停掉排程與網站，再複製 `data/` 整個資料夾。執行中複製可能拿到不完整的檔案；需要在執行中備份時，用：

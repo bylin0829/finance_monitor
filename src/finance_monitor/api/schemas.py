@@ -1,0 +1,186 @@
+"""API 的回應格式。時間一律是 UTC（ISO 8601），由前端轉成台北時間顯示。"""
+
+from datetime import date, datetime
+from typing import Literal
+
+from pydantic import BaseModel, Field
+
+
+class ArticleOut(BaseModel):
+    id: int
+    title: str
+    url: str
+    source: str
+    first_seen_at: datetime
+
+
+class Outcome(BaseModel):
+    """判斷的事後結果：反應日起的累積異常報酬，以及同一天「照抄隔夜」基準的方向。"""
+
+    day: date  # 反應日
+    bucket: str  # before_us_close／after_us_close／intraday
+    car1: float | None
+    car3: float | None
+    car5: float | None
+    drift5: float | None  # 反應日開盤到第 5 個交易日收盤
+    baseline: int  # 基準預測的方向，0 = 沒有預測
+    overlap: bool  # 同一天還有其他事件影響這檔個股
+
+
+class ReviewOut(BaseModel):
+    id: int
+    verdict: Literal["agree", "disagree"]
+    note: str | None
+    created_at: datetime
+
+
+class PathOut(BaseModel):
+    relation_type: str
+    source_id: str
+    contribution: float
+    path_explain: str
+
+
+class ImpactOut(BaseModel):
+    id: int
+    asset_id: str
+    code: str
+    name: str
+    direction: int
+    score: float
+    confidence: str
+    path_explain: str  # 最主要的一條路徑
+    reflected: str | None = None  # 已反映程度：等隔夜快照完成後才有
+    outcome: Outcome | None = None
+    paths: list[PathOut] = Field(default_factory=list)
+    review: ReviewOut | None = None  # 最新的一筆覆核
+
+
+class EventCard(BaseModel):
+    id: int
+    event_type: str
+    summary_zh: str
+    surprise: float
+    surprise_source: str
+    novelty: float
+    credibility: str
+    first_seen_at: datetime
+    article: ArticleOut
+    article_count: int
+    model_version: str | None
+    impacts: list[ImpactOut]  # 事件流：前 5 檔；詳情頁：全部
+
+
+class EntityRef(BaseModel):
+    id: str
+    name: str
+    role: str  # subject／related／theme／factor
+    direction: int | None = None
+
+
+class EventDetail(EventCard):
+    articles: list[ArticleOut]
+    entities: list[EntityRef]
+
+
+class EventPage(BaseModel):
+    events: list[EventCard]
+    total: int
+
+
+class PricePoint(BaseModel):
+    date: date
+    close: float
+
+
+class StockEvent(BaseModel):
+    event_id: int
+    first_seen_at: datetime
+    event_type: str
+    summary_zh: str
+    impact_id: int
+    direction: int
+    score: float
+    confidence: str
+    path_explain: str
+
+
+class RelationOut(BaseModel):
+    from_id: str
+    from_name: str
+    relation_type: str
+    relation_name: str
+    direction: int
+    weight: float
+    exposure: float | None
+    role: str | None
+    verified_at: date
+    source_note: str
+
+
+class ExposureOut(BaseModel):
+    factor_id: str
+    factor_name: str
+    rho: float
+    t_stat: float
+    window_end: date
+
+
+class TrackRecord(BaseModel):
+    """這檔個股過去的判斷（上線後的）在同一批樣本上和基準比較的 1 日命中率。"""
+
+    n: int
+    hit_rate: float | None
+    baseline_hit_rate: float | None
+
+
+class AssetOut(BaseModel):
+    id: str
+    code: str
+    name: str
+    asset_type: str
+    market: str | None
+
+
+class StockPage(BaseModel):
+    asset: AssetOut
+    prices: list[PricePoint]
+    events: list[StockEvent]
+    relations: list[RelationOut]
+    exposures: list[ExposureOut]
+    track_record: TrackRecord
+
+
+class ScenarioItem(BaseModel):
+    asset_id: str
+    code: str
+    name: str
+    score: float
+    path_explain: str
+
+
+class CalendarItem(BaseModel):
+    id: int
+    scheduled_at: datetime
+    kind: str
+    indicator: str
+    name: str
+    consensus: float | None
+    previous: float | None
+    actual: float | None
+    released_at: datetime | None
+    event_id: int | None  # 公布後對應的事件
+    above: list[ScenarioItem]
+    below: list[ScenarioItem]
+
+
+class ReviewIn(BaseModel):
+    verdict: Literal["agree", "disagree"]
+    note: str | None = Field(default=None, max_length=1000)
+
+
+class Status(BaseModel):
+    model_version: str
+    latest_price_date: date | None
+    latest_article_at: datetime | None
+    events_24h: int
