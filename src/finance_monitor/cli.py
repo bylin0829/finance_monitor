@@ -492,6 +492,23 @@ def backtest(
 
 
 @app.command()
+def serve(
+    port: Annotated[int, typer.Option(help="埠號")] = 8000,
+    reload: Annotated[bool, typer.Option(help="改程式自動重啟（開發用）")] = False,
+) -> None:
+    """啟動網站後端（只聽本機 127.0.0.1）。"""
+    import uvicorn
+
+    uvicorn.run(
+        "finance_monitor.api.app:create_app",
+        factory=True,
+        host="127.0.0.1",
+        port=port,
+        reload=reload,
+    )
+
+
+@app.command()
 def scheduler() -> None:
     """啟動排程（前景執行）。"""
     from finance_monitor import scheduler as sched

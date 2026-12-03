@@ -208,16 +208,18 @@ def _sign(value: float) -> int:
     return (value > 0) - (value < 0)
 
 
-def load_market(session: Session) -> MarketData:
-    """回測需要的行情：台股交易日、美股收盤時間、所有台股個股的異常報酬與隔夜指標變動。"""
+def load_market(session: Session, asset_ids: set[str] | None = None) -> MarketData:
+    """回測需要的行情：台股交易日、美股收盤時間、個股的異常報酬與隔夜指標變動。
+    asset_ids 為 None 時載入所有台股個股；網站只載入用得到的幾檔（見 api/market.py）。"""
     series = load_series(session, [CALENDAR_ASSET, US_CALENDAR_ASSET])
     tw_dates = [d for d, _ in series.get(CALENDAR_ASSET, [])]
     if not tw_dates:
         raise RuntimeError(f"{CALENDAR_ASSET} 沒有行情，先回補台股行情")
     us_closes = us_closes_from([d for d, _ in series.get(US_CALENDAR_ASSET, [])])
-    markets = dict(
-        session.execute(select(Asset.id, Asset.market).where(Asset.asset_type == "tw_stock")).all()
-    )
+    stmt = select(Asset.id, Asset.market).where(Asset.asset_type == "tw_stock")
+    if asset_ids is not None:
+        stmt = stmt.where(Asset.id.in_(asset_ids))
+    markets = dict(session.execute(stmt).all())
     stocks = load_abnormal_returns(session, markets, tw_dates, with_open=True)
     regressors = list(
         session.scalars(

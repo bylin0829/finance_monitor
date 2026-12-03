@@ -1,0 +1,152 @@
+// 和後端 src/finance_monitor/api/schemas.py 對應。時間一律是 UTC 的 ISO 字串。
+
+export type Article = {
+  id: number;
+  title: string;
+  url: string;
+  source: string;
+  first_seen_at: string;
+};
+
+export type Outcome = {
+  day: string;
+  bucket: "before_us_close" | "after_us_close" | "intraday";
+  car1: number | null;
+  car3: number | null;
+  car5: number | null;
+  drift5: number | null;
+  baseline: number;
+  overlap: boolean;
+};
+
+export type Review = {
+  id: number;
+  verdict: "agree" | "disagree";
+  note: string | null;
+  created_at: string;
+};
+
+export type Path = {
+  relation_type: string;
+  source_id: string;
+  contribution: number;
+  path_explain: string;
+};
+
+export type Impact = {
+  id: number;
+  asset_id: string;
+  code: string;
+  name: string;
+  direction: number;
+  score: number;
+  confidence: "high" | "medium" | "low";
+  path_explain: string;
+  reflected: string | null;
+  outcome: Outcome | null;
+  paths: Path[];
+  review: Review | null;
+};
+
+export type EventCard = {
+  id: number;
+  event_type: string;
+  summary_zh: string;
+  surprise: number;
+  surprise_source: string;
+  novelty: number;
+  credibility: "A" | "B" | "C";
+  first_seen_at: string;
+  article: Article;
+  article_count: number;
+  model_version: string | null;
+  impacts: Impact[];
+};
+
+export type EntityRef = {
+  id: string;
+  name: string;
+  role: "subject" | "related" | "theme" | "factor";
+  direction: number | null;
+};
+
+export type EventDetail = EventCard & {
+  articles: Article[];
+  entities: EntityRef[];
+};
+
+export type EventPage = { events: EventCard[]; total: number };
+
+export type Asset = {
+  id: string;
+  code: string;
+  name: string;
+  asset_type: string;
+  market: string | null;
+};
+
+export type StockPage = {
+  asset: Asset;
+  prices: { date: string; close: number }[];
+  events: {
+    event_id: number;
+    first_seen_at: string;
+    event_type: string;
+    summary_zh: string;
+    impact_id: number;
+    direction: number;
+    score: number;
+    confidence: "high" | "medium" | "low";
+    path_explain: string;
+  }[];
+  relations: {
+    from_id: string;
+    from_name: string;
+    relation_type: string;
+    relation_name: string;
+    direction: number;
+    weight: number;
+    exposure: number | null;
+    role: string | null;
+    verified_at: string;
+    source_note: string;
+  }[];
+  exposures: {
+    factor_id: string;
+    factor_name: string;
+    rho: number;
+    t_stat: number;
+    window_end: string;
+  }[];
+  track_record: { n: number; hit_rate: number | null; baseline_hit_rate: number | null };
+};
+
+export type ScenarioItem = {
+  asset_id: string;
+  code: string;
+  name: string;
+  score: number;
+  path_explain: string;
+};
+
+export type CalendarItem = {
+  id: number;
+  scheduled_at: string;
+  kind: string;
+  indicator: string;
+  name: string;
+  consensus: number | null;
+  previous: number | null;
+  actual: number | null;
+  released_at: string | null;
+  event_id: number | null;
+  above: ScenarioItem[];
+  below: ScenarioItem[];
+};
+
+export type Status = {
+  model_version: string;
+  latest_price_date: string | null;
+  latest_article_at: string | null;
+  events_24h: number;
+};
