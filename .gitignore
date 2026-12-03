@@ -8,3 +8,5 @@ dist/
 data/
 .vscode/
 .claude/
+# 回測的逐筆樣本可能上百 MB，只留 report.md 與 groups.csv 進版控
+eval/backtest/*/samples.csv

@@ -225,7 +225,7 @@ def test_graph_time_and_evidence(engine: Engine):
     with Session(engine) as session:
         assert compute_impacts(session, before) == []  # 系統當時還不知道這些邊
         # 對照組看 evidence_from：MU → 台積電沒有 evidence_from，不列入
-        old = compute_impacts(session, before, by_evidence=True)
+        old = compute_impacts(session, before, graph="evidence")
     assert _scores(old) == {"tw:2408": 0.2}
 
 
@@ -241,10 +241,12 @@ def test_model_version_follows_settings(monkeypatch: pytest.MonkeyPatch):
     assert model_version() != version
 
 
-def _store_event(engine: Engine, *, surprise: float = 1.0) -> int:
+def _store_event(engine: Engine, *, surprise: float = 1.0, mode: str = "live") -> int:
     with Session(engine) as session, session.begin():
-        url = f"https://x.com/{surprise}"
-        article = Article(source="gdelt/x.com", url=url, title="t", first_seen_at=AS_OF)
+        url = f"https://x.com/{surprise}/{mode}"
+        article = Article(
+            source="gdelt/x.com", url=url, title="t", first_seen_at=AS_OF, ingest_mode=mode
+        )
         session.add(article)
         session.flush()
         event = Event(
@@ -282,6 +284,7 @@ def test_load_event(engine: Engine):
 def test_update_writes_once_and_rows_are_append_only(engine: Engine):
     event_id = _store_event(engine)
     _store_event(engine, surprise=0.0)  # 沒有判斷的事件
+    _store_event(engine, mode="backfill")  # 回補的事件只在回測裡算，不寫入 impacts
 
     first = update_impacts(engine)
     assert (first.events, first.with_impacts) == (2, 1)

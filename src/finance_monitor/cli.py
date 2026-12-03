@@ -362,20 +362,36 @@ def extract_eval(
 def events(
     model: Annotated[str | None, typer.Option(help="預設用 EXTRACT_MODEL")] = None,
     limit: Annotated[int | None, typer.Option(help="最多處理幾則新聞")] = None,
+    backfill: Annotated[bool, typer.Option(help="處理回補的新聞（回測用，不限 72 小時）")] = False,
+    yes: Annotated[bool, typer.Option("--yes", help="回補時不再確認")] = False,
 ) -> None:
-    """把還沒處理的即時新聞（72 小時內）聚類並抽取成事件。"""
+    """把還沒處理的即時新聞（72 小時內）聚類並抽取成事件；--backfill 處理回補的新聞。"""
     from finance_monitor.db import get_engine
     from finance_monitor.embedding import Embedder
     from finance_monitor.events import EventPipeline
 
     pipeline = EventPipeline(get_engine(), _extractor(model, None), Embedder())
-    summary = pipeline.run(limit=limit)
+    if backfill:
+        pending = pipeline.pending_count(backfill=True)
+        todo = pending if limit is None else min(limit, pending)
+        typer.echo(
+            f"待處理的回補新聞 {pending:,} 則，這次處理 {todo:,} 則"
+            "（重複報導不呼叫 LLM，實際呼叫次數較少；中斷後重跑會接著做）"
+        )
+        if todo and not yes:
+            typer.confirm("要開始呼叫 Claude API 嗎？", abort=True)
+
+    def _progress(s) -> None:
+        if backfill:
+            typer.echo(f"已處理 {s.processed:,} 則：事件 {s.events:,}、重複 {s.duplicates:,}")
+
+    summary = pipeline.run(limit=limit, backfill=backfill, progress=_progress)
     typer.echo(
         f"處理 {summary.processed} 則：新事件 {summary.events}、重複 {summary.duplicates}、"
         f"無關 {summary.irrelevant}、不合格式 {summary.invalid}、拒答 {summary.refused}；"
         f"輸入 {summary.input_tokens:,} tokens、輸出 {summary.output_tokens:,} tokens"
     )
-    if summary.event_ids:
+    if summary.event_ids and not backfill:
         from finance_monitor.impacts import update_impacts
 
         result = update_impacts(pipeline.engine, summary.event_ids)
@@ -397,6 +413,82 @@ def impacts() -> None:
         f"{model_version()}：算了 {summary.events} 個事件，{summary.with_impacts} 個有判斷，"
         f"共 {summary.impacts} 筆"
     )
+
+
+@app.command("news-backfill")
+def news_backfill(
+    start: Annotated[str, typer.Option(help="起始日 YYYY-MM-DD（UTC）")],
+    end: Annotated[
+        str | None, typer.Option(help="結束日（不含），預設是最早一則即時 GDELT 新聞那天")
+    ] = None,
+    workers: Annotated[int, typer.Option(help="同時下載的檔案數")] = 4,
+) -> None:
+    """從 GDELT GKG 原始檔回補歷史新聞（每天 96 個檔、約 600 MB；中斷後重跑會跳過已完成的日子）。"""
+    from datetime import date
+
+    from finance_monitor.clock import utc_now
+    from finance_monitor.db import get_engine
+    from finance_monitor.ingest.gdelt import GdeltBackfill, first_live_day
+
+    engine = get_engine()
+    end_day = date.fromisoformat(end) if end else first_live_day(engine) or utc_now().date()
+    backfill = GdeltBackfill(engine, workers=workers)
+    summary = backfill.run(
+        date.fromisoformat(start),
+        end_day,
+        progress=lambda day, n: typer.echo(f"{day}：新增 {n} 則"),
+    )
+    typer.echo(
+        f"完成 {summary.days} 天（先前已完成 {summary.skipped} 天），新增 {summary.articles:,} 則，"
+        f"GDELT 缺檔 {summary.missing} 個"
+    )
+    if summary.failed_days:
+        days = "、".join(str(d) for d in summary.failed_days)
+        typer.echo(f"有檔案下載失敗、下次重跑會重抓的日子：{days}", err=True)
+        raise typer.Exit(1)
+
+
+@app.command()
+def backtest(
+    mode: Annotated[
+        str, typer.Option(help="backfill（回補）或 live（上線後），分開統計")
+    ] = "backfill",
+    start: Annotated[str | None, typer.Option(help="事件時間起點 YYYY-MM-DD（台北）")] = None,
+    end: Annotated[str | None, typer.Option(help="事件時間終點 YYYY-MM-DD（台北，不含）")] = None,
+) -> None:
+    """歷史回測：各「事件類型 × 路徑組」的命中率，和「照抄隔夜」基準比較。
+    報告寫到 eval/backtest/。"""
+    from datetime import date, datetime
+
+    from finance_monitor.backtest import SampleWriter, report_dir, run_backtest, write_report
+    from finance_monitor.clock import TAIPEI
+    from finance_monitor.db import get_engine
+
+    def _at(value: str | None) -> datetime | None:
+        if value is None:
+            return None
+        return datetime.combine(date.fromisoformat(value), datetime.min.time(), TAIPEI)
+
+    out = report_dir(mode)
+    with SampleWriter(out / "samples.csv") as writer:
+        bt = run_backtest(
+            get_engine(), ingest_mode=mode, start=_at(start), end=_at(end), sink=writer.write
+        )
+    if not bt.results:
+        typer.echo(f"沒有可回測的事件（{mode}）", err=True)
+        raise typer.Exit(1)
+    write_report(bt, out)
+    for r in bt.results:
+        total = [st for (_, g), st in r.groups.items() if g == "total"]
+        n = sum(st.system.n for st in total)
+        hits = sum(st.system.hits for st in total)
+        base = sum(st.baseline.hits for st in total)
+        if n:
+            typer.echo(
+                f"{r.graph}：{r.events_with_impacts} 個事件有判斷，可比較樣本 {n} 筆，"
+                f"系統 {hits / n:.1%}、基準 {base / n:.1%}"
+            )
+    typer.echo(f"報告：{out}")
 
 
 @app.command()

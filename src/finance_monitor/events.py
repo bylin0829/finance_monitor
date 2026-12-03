@@ -18,14 +18,19 @@ surprise 第一版一律來自 LLM（surprise_source = llm）；有共識預期�
 之後依實際聚類結果調整。
 
 API 錯誤（網路、限流、伺服器錯誤）時停下來，還沒處理的新聞留到下一輪；寫入以一則新聞為單位。
+
+回補（backfill=True，里程碑 4）：處理 ingest_mode = backfill、還沒處理的新聞，不限 72 小時，
+流程完全相同（first_seen_at 是 GDELT 收錄時間）。依時間先後每 CHUNK 則一批：算向量、載入
+前 72 小時的已處理新聞，再逐則處理，所以幾十萬則也不會一次全部載入。
 """
 
 import logging
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 
 import numpy as np
-from sqlalchemy import Engine, exists, select
+from sqlalchemy import Engine, exists, func, select
 from sqlalchemy.orm import Session
 
 from finance_monitor.clock import utc_now
@@ -48,6 +53,7 @@ CLUSTER_WINDOW = timedelta(hours=72)
 # 只處理這段時間內首次看到的新聞；更早的屬於回補（里程碑 4），不在即時流程補抽
 LIVE_LOOKBACK = timedelta(hours=72)
 REUSABLE_STATUSES = ("ok", "irrelevant", "duplicate")
+CHUNK = 1000
 
 
 def credibility(source: str, is_rumor: bool) -> str:
@@ -95,17 +101,26 @@ class EventPipeline:
 
     # ---------- 讀取 ----------
 
-    def _pending(self, session: Session, since: datetime, limit: int | None) -> list[Article]:
-        stmt = (
-            select(Article)
-            .where(
-                Article.ingest_mode == "live",
-                Article.first_seen_at >= since,
-                ~exists().where(Extraction.article_id == Article.id),
-            )
-            .order_by(Article.first_seen_at, Article.id)
+    def _pending_query(self, since: datetime | None):
+        """還沒處理的新聞：即時的只看 since 之後，回補的（since 為 None）不限時間。"""
+        stmt = select(Article).where(
+            Article.ingest_mode == ("live" if since is not None else "backfill"),
+            ~exists().where(Extraction.article_id == Article.id),
         )
-        return list(session.scalars(stmt.limit(limit) if limit else stmt))
+        if since is not None:
+            stmt = stmt.where(Article.first_seen_at >= since)
+        return stmt
+
+    def _pending(self, session: Session, since: datetime | None, limit: int) -> list[Article]:
+        stmt = self._pending_query(since).order_by(Article.first_seen_at, Article.id)
+        return list(session.scalars(stmt.limit(limit)))
+
+    def pending_count(self, *, backfill: bool = False, now: datetime | None = None) -> int:
+        since = None if backfill else (now or utc_now()) - LIVE_LOOKBACK
+        with Session(self.engine) as session:
+            return session.scalar(
+                select(func.count()).select_from(self._pending_query(since).subquery())
+            )
 
     def _pool(self, session: Session, since: datetime) -> list[_PoolEntry]:
         rows = session.execute(
@@ -147,27 +162,39 @@ class EventPipeline:
 
     # ---------- 主流程 ----------
 
-    def run(self, *, now: datetime | None = None, limit: int | None = None) -> ProcessSummary:
-        now = now or utc_now()
+    def run(
+        self,
+        *,
+        now: datetime | None = None,
+        limit: int | None = None,
+        backfill: bool = False,
+        progress: Callable[[ProcessSummary], None] | None = None,
+    ) -> ProcessSummary:
+        """處理還沒處理的新聞（最多 limit 則）。backfill 時處理回補的新聞。"""
+        since = None if backfill else (now or utc_now()) - LIVE_LOOKBACK
         summary = ProcessSummary()
-        with Session(self.engine, expire_on_commit=False) as session:
-            pending = self._pending(session, now - LIVE_LOOKBACK, limit)
-            if not pending:
-                return summary
-            pool = self._pool(session, pending[0].first_seen_at - CLUSTER_WINDOW)
-            session.expunge_all()
-        self._ensure_embeddings(pending)
+        while summary.error is None and (limit is None or summary.processed < limit):
+            size = CHUNK if limit is None else min(CHUNK, limit - summary.processed)
+            with Session(self.engine, expire_on_commit=False) as session:
+                pending = self._pending(session, since, size)
+                if not pending:
+                    break
+                pool = self._pool(session, pending[0].first_seen_at - CLUSTER_WINDOW)
+                session.expunge_all()
+            self._ensure_embeddings(pending)
 
-        for article in pending:
-            try:
-                entry = self._process(article, pool, summary)
-            except Exception as exc:  # API 錯誤等：停下來，下一輪再處理
-                summary.error = f"{type(exc).__name__}: {exc}"
-                log.warning("處理新聞 %d 時發生錯誤，本輪停止：%s", article.id, summary.error)
-                break
-            summary.processed += 1
-            if entry is not None:
-                pool.append(entry)
+            for article in pending:
+                try:
+                    entry = self._process(article, pool, summary)
+                except Exception as exc:  # API 錯誤等：停下來，下一輪再處理
+                    summary.error = f"{type(exc).__name__}: {exc}"
+                    log.warning("處理新聞 %d 時發生錯誤，本輪停止：%s", article.id, summary.error)
+                    break
+                summary.processed += 1
+                if entry is not None:
+                    pool.append(entry)
+            if progress:
+                progress(summary)
         log.info(
             "事件抽取：處理 %d 則，新事件 %d、重複 %d、無關 %d、不合格式 %d、拒答 %d",
             summary.processed,
