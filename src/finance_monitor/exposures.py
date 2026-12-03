@@ -144,7 +144,10 @@ def month_ends(tw_dates: list[date], *, today: date, history: int = WINDOW) -> l
 # ---------- 讀資料與寫入 ----------
 
 
-def load_series(session: Session, asset_ids: list[str]) -> dict[str, Series]:
+def load_series(
+    session: Session, asset_ids: list[str], *, adjusted: bool = True
+) -> dict[str, Series]:
+    """日線收盤；adjusted 時有 adj_close 就用 adj_close（算報酬用），否則一律用未還原收盤價。"""
     rows = session.execute(
         select(Price.asset_id, Price.date, Price.close, Price.adj_close)
         .where(Price.asset_id.in_(asset_ids))
@@ -152,7 +155,7 @@ def load_series(session: Session, asset_ids: list[str]) -> dict[str, Series]:
     )
     series: dict[str, Series] = defaultdict(list)
     for asset_id, day, close, adj in rows:
-        series[asset_id].append((day, adj if adj is not None else close))
+        series[asset_id].append((day, adj if adjusted and adj is not None else close))
     return series
 
 

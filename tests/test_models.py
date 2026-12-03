@@ -15,6 +15,7 @@ SPEC_TABLES = {
     "assets",
     "prices",
     "price_adjustments",
+    "index_weights",
     "factor_exposures",
     "overnight_snapshots",
     "calendar_events",
