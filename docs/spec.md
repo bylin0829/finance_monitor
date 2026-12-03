@@ -346,7 +346,7 @@ LLM 只負責「讀新聞、填表格」，不負責挑個股。個股由知識�
   "entities": [
     {"entity_id": "NVDA", "role": "subject"}
   ],
-  "themes": [{"theme_id": "ai_server", "direction": 1}],
+  "themes": [],
   "factors": [],
   "surprise": 1.5,
   "surprise_basis": "指引高於分析師共識",
@@ -373,7 +373,7 @@ LLM 只負責「讀新聞、填表格」，不負責挑個股。個股由知識�
 - 輸入：標題，加上 RSS 的摘要（articles.summary；GDELT 沒有摘要，只有標題）。不抓網頁。
 - 候選實體：公司、國家與機構用關鍵字比對（名稱、別名、美股代碼），只列新聞裡提到的，最多 25 個；這樣「實體一定是新聞提到的」，模型不會憑印象補上供應鏈上的公司。台股公司的英文名稱在 `seeds/tw_aliases.csv`，國家與機構在 `seeds/agencies.csv`（Fed、美國商務部、中國商務部等 24 個；中國的 id 是 CN，因為 CHINA 是因子代碼）。主題與因子是抽象概念，不比對，完整清單（含主題的 positive\_means）直接寫在提示裡。
 - 輸出格式和上面的範例相同，比原始設計多了 relevant（與台股無關時為 false，其餘欄位給空值）與 unknown\_entities；themes 帶 direction（以 positive\_means 為準，最多 2 個）；拿掉 direction\_for\_subject，因為 surprise 的正負號已經表達對主角的好壞。entities 的 role 只有 subject（主角，最多 2 個）與 related（新聞直接提到的相關實體）。
-- 提示的補充規則：公司事件不選因子（影響由知識圖譜處理）；運價用主題 container\_freight、不選 FREIGHT（因子還沒有歷史）；記憶體與面板報價用主題。股價評論、分析師評等與目標價、「該不該買」的文章、產品評測與優惠、和經濟無關的公司花絮都是 relevant = false。
+- 提示的補充規則：主題從嚴，只標新聞本身陳述的變數（通常 1 個），單一公司的財報、接單、合作、產品新聞不標主題，例外是公司的數字本身就是主題變數（雲端業者的資本支出 → cloud\_capex、電動車廠的交車量 → ev）；公司事件不選因子（影響由知識圖譜處理）；運價用主題 container\_freight、不選 FREIGHT（因子還沒有歷史）；記憶體與面板報價用主題。股價評論、分析師評等與目標價、「該不該買」的文章、產品評測與優惠、和經濟無關的公司花絮都是 relevant = false。
 - 範例 13 則：9 種事件類型各一則，MACRO 與 COMM 各多一則，加上 2 則無關。
 - 用 Claude API 的 structured outputs 保證輸出是合法 JSON；其餘規則（實體在候選名單、主題與因子最多 2 個、surprise 在 ±2 之間）由程式檢查。不在候選名單的實體不算錯，移到 unknown\_entities。不合規則時帶著錯誤說明重跑一次，再失敗記為 invalid 送人工；模型拒答記為 refused。Opus 與 Sonnet 開啟 server-side fallback（拒答時由其他模型接手），實際回應的模型記在 extractions.model。
 - 系統提示（規則、主題、因子、範例）每則新聞都相同，開提示快取；每則新聞不同的部分放在 user 訊息。

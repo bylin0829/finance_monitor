@@ -18,6 +18,7 @@ def _setup_logging() -> None:
     )
     # httpx 每個請求都記一行 INFO，回補時會洗版
     logging.getLogger("httpx").setLevel(logging.WARNING)
+    logging.getLogger("httpx2").setLevel(logging.WARNING)  # anthropic SDK 用的 HTTP 套件
 
 
 @app.command("db-check")

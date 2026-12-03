@@ -80,9 +80,18 @@ relevant = false（其餘欄位填空值）：
 
 ## 主題（themes）
 
-從下表選新聞直接改變的主題，最多 2 個，沒有就給空陣列。direction 以「主題變數上升」的定義為準：
+從下表選這則新聞直接改變的主題變數，沒有就給空陣列。direction 以「主題變數上升」的定義為準：
 1 = 往上升的方向變動，-1 = 往反方向變動（例：出口管制放寬是 chip_export_control 的 -1）。
-單一公司的新聞，只有在它直接反映整個主題時才標（例：NVIDIA 資料中心營收反映 AI 伺服器需求）。
+
+主題要從嚴，寧可不標：
+- 只標新聞本身陳述的那個變數，通常只有 1 個。只有新聞明確同時改變兩個變數時才標第 2 個
+  （例：紅海遇襲、而且報導提到運價上漲，才同時標 red_sea 與 container_freight）。
+  「相關」「連帶受影響」的主題不要加（例：雲端業者的資本支出只標 cloud_capex，不另加 ai_server）。
+- 單一公司的財報、財測、接單、合作、產品新聞不標主題，即使和某個主題有關：公司的影響由知識圖譜
+  處理。例外是公司的數字或決策本身就是主題變數的一部分：雲端業者（Microsoft、Alphabet、Amazon、
+  Meta、Oracle）的資本支出 → cloud_capex；電動車廠的交車量或銷量 → ev。
+- 名稱相近的主題不要混用：對進口課徵關稅（包括對晶片課關稅）是 us_tariff，限制晶片或設備出口到
+  中國才是 chip_export_control。
 
 {themes}
 
@@ -139,7 +148,7 @@ EXAMPLES: list[tuple[dict, dict]] = [
             "event_type": "EARN",
             "summary_zh": "NVIDIA 第三季營收創新高，下季營收指引高於市場預期",
             "entities": [{"entity_id": "NVDA", "role": "subject"}],
-            "themes": [{"theme_id": "ai_server", "direction": 1}],
+            "themes": [],
             "factors": [],
             "surprise": 1,
             "surprise_basis": "下季營收指引 650 億美元，高於分析師預期約 617 億美元",
@@ -166,7 +175,7 @@ EXAMPLES: list[tuple[dict, dict]] = [
                 {"entity_id": "TW2317", "role": "subject"},
                 {"entity_id": "NVDA", "role": "related"},
             ],
-            "themes": [{"theme_id": "ai_server", "direction": 1}],
+            "themes": [],
             "factors": [],
             "surprise": 0.5,
             "surprise_basis": "鴻海本來就是主要組裝廠，新訂單略優於預期",
@@ -236,10 +245,7 @@ EXAMPLES: list[tuple[dict, dict]] = [
             "event_type": "GEO",
             "summary_zh": "胡塞武裝攻擊紅海兩艘貨櫃船，航運公司暫停通行",
             "entities": [],
-            "themes": [
-                {"theme_id": "red_sea", "direction": 1},
-                {"theme_id": "container_freight", "direction": 1},
-            ],
+            "themes": [{"theme_id": "red_sea", "direction": 1}],
             "factors": [],
             "surprise": 1.5,
             "surprise_basis": "突發攻擊導致航運公司暫停通行，航道受阻加劇",
