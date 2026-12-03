@@ -1,4 +1,4 @@
-# 國際新聞 → 台股個股影響分析：設計規格 v0.15
+# 國際新聞 → 台股個股影響分析：設計規格 v0.16
 
 Dec 1, 2026 · @Danny
 
@@ -201,6 +201,21 @@ Dec 1, 2026 · @Danny
 
 其中 dir 是方向（+1 或 −1），w 是關係權重，exposure 是曝險比例（未知時取 0.5），c 是可信度係數（A = 1.0、B = 0.8、C = 0.4）。因子路徑的 dir 與 exposure 取自因子敏感度，見下一節。權重的初始值是假設，之後用「驗證方法」一節的回測結果校正。
 
+實作細節（v0.16）：
+
+- 圖譜路徑的起點是事件的主角（event\_entities.role = subject）與主題；相關實體（related）不走圖譜，它和主角的關係由主角的邊表達。
+- 公式中的 surprise 依路徑不同：
+  - 主角的路徑：surprise 本身，正負號是對主角的好壞。
+  - 主題的路徑：|surprise| × 事件對主題的方向（event\_entities.direction），dir 是邊上的方向。主角是公司時，surprise 的正負號是對主角的好壞，和主題變數的方向無關（例：NVIDIA 對中國出貨被禁，surprise 為負、出口管制為 +1），所以只取大小。
+  - 因子路徑：|surprise| × 事件對因子的方向，dir × exposure = ρ（以因子方向為準），w = 0.5。ρ 只用事件當時已估好的版本，只有 |t| ≥ 2 的。
+- surprise = 0（完全符合預期）的事件沒有判斷。方向規則表為 0 的路徑只顯示、不計分；只有這種路徑的個股不寫入 impacts。
+- 時點：事件的時間是第一則新聞的 first\_seen\_at。圖譜用當天（台北日期）有效的邊，因子敏感度用當時已估好的版本，所以事後補算也會得到同樣的結果；graph\_as\_of 記這個時間。
+- 每檔個股的分數與每條路徑的貢獻都寫入資料庫：impacts 存加總，impact\_paths 存各路徑（回測與信心度要依關係類型分組）。impacts 存所有分數不為 0 的標的，「前 10 檔」是畫面的顯示規則。
+- 信心度要等回測（里程碑 4）算出各組命中率，在那之前一律為「低」（只顯示、不發警示）；horizon 一律為 1（以 1 日異常報酬為準，3、5 日由回測另外統計）。
+- model\_version 是計分設定（預設權重、方向規則表、曝險預設值、降權規則、可信度係數、因子權重、公式版本）的雜湊，設定一改就變；舊判斷保留，新版本另外寫入。同一事件、標的、model\_version 與 horizon 只有一筆。
+- 排程在事件抽取後立即計算新事件的判斷；`impacts` 指令補算還沒有目前版本判斷的事件。
+- path\_explain 例：「NVIDIA → 供應商 → 廣達（AI 伺服器組裝）」、「記憶體報價↑ → 主題曝險・同向 → 南亞科」、「美國利率↑ → 因子曝險 → 國泰金（歷史上同向，ρ = 0.31）」；一檔個股有多條路徑時依貢獻大小以「；」串接，不計分的路徑標「（不計分）」放在最後。
+
 **第一版國際大廠名單（30 家）**
 
 挑選原則：新聞量大、且與台股有公開可查的供應、客戶或同業關係。下表的台股對應是起始候選，建知識圖譜時要逐條用年報、法說會資料確認，並填入曝險比例。名單中不在 0050／0051 的個股（例如家登、和大、漢翔）一併加入股票池。
@@ -319,11 +334,12 @@ Dec 1, 2026 · @Danny
 | calendar\_events | id, scheduled\_at, kind（data / central\_bank / earnings）, entity\_id, indicator, consensus, consensus\_source, previous, actual, actual\_source, released\_at | 經濟行事曆 |
 | calendar\_scenarios | calendar\_event\_id, scenario（above / below）, asset\_id, score, path\_explain, computed\_at | 公布前算好的劇本 |
 | impacts | event\_id, asset\_id, score, direction, confidence, horizon, path\_explain, model\_version, graph\_as\_of | 系統對每個標的的判斷；寫入後不再修改 |
+| impact\_paths | impact\_id, relation\_type（關係類型或 factor）, source\_id, relation\_id, exposure\_id, contribution, path\_explain | 每個判斷的各條路徑與貢獻（v0.16）；回測依關係類型分組用；寫入後不再修改 |
 | reviews | impact\_id, verdict（agree / disagree）, note, created\_at | 使用者的人工覆核 |
 
 **設計決定**
 
-- impacts 只新增不修改，並記錄 model\_version。這樣之後才能誠實評估「當時的判斷」準不準。
+- impacts 與 impact\_paths 只新增不修改，並記錄 model\_version。這樣之後才能誠實評估「當時的判斷」準不準。
 - relations 與 factor\_exposures 也只新增不覆蓋。impacts 的 graph\_as\_of 記錄計算時用的圖譜與敏感度時間點，用 valid\_from／valid\_to 與 window\_end 就能還原當時的狀態。valid\_from 填「系統得知這條關係的日期」，不是「關係實際開始的日期」。
 - 「已反映程度」在畫面顯示時，由 overnight\_snapshots 與基準係數即時計算，不寫進 impacts，因為隔夜報價常在 impact 寫入之後才出來。
 - path\_explain 存成可讀文字，例如「NVIDIA 財測上修 → 供應商 → 廣達（伺服器組裝）」或「美國 CPI 高於預期 → 美國利率上升 → 國泰金（歷史上同向，ρ = 0.31）」，直接給畫面用。
@@ -551,6 +567,11 @@ R 為個股報酬，R\_m 為加權指數（或該股所屬產業指數）報酬�
 - 事件聚類的文字向量用本機的 fastembed（bge-small-en-v1.5），不用付費的 embedding API（v0.15）。
 - 100 則測試集由 Claude 起草標註、使用者逐則確認（v0.15）。
 - 抽取模型先用測試集比較 Opus 5.5、Sonnet 5.5、Haiku 5.5，選準確率達 85% 中最便宜的；模型是設定值，可隨時更換（v0.15）。
+
+**v0.16 修改紀錄**（2026-12-03，實作影響映射時調整）
+
+- 「個股映射」第三步補上實作細節：圖譜路徑的起點、主題與因子路徑的 surprise 取絕對值再乘上事件方向、surprise = 0 不判斷、時點、model\_version、回測前信心度一律為低、horizon 為 1。
+- 資料庫：新增 impact\_paths（每個判斷的各條路徑與貢獻，只新增不修改）；impacts 加上（事件、標的、model\_version、horizon）唯一索引。
 
 **v0.15 修改紀錄**（2026-12-03，實作事件抽取時調整）
 

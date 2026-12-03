@@ -1,6 +1,6 @@
 """資料表定義，對應 spec「資料庫結構」一節。
 
-資料庫是 SQLite。只新增、不修改的表（impacts、factor_exposures）與只能補 valid_to 的
+資料庫是 SQLite。只新增、不修改的表（impacts、impact_paths、factor_exposures）與只能補 valid_to 的
 relations，由 migration 裡的資料庫觸發器強制，不只靠程式自律。
 
 SQLite 的型別約定：
@@ -58,6 +58,8 @@ ADJUSTMENT_KINDS = ("ex_rights", "capital_reduction", "par_value_change")
 EXTRACTION_STATUSES = ("ok", "irrelevant", "duplicate", "invalid", "refused")
 EXTRACTION_MODES = ("full", "title")
 EVENT_ENTITY_ROLES = ("subject", "related", "theme")
+# impact_paths 的路徑類型：知識圖譜的關係類型，加上因子曝險（factor，不是人工建的邊）
+PATH_TYPES = (*RELATION_TYPES, "factor")
 
 
 def _in(column: str, values: tuple[str, ...], name: str) -> CheckConstraint:
@@ -398,13 +400,20 @@ class CalendarScenario(Base):
 
 
 class Impact(Base):
-    """系統對每個標的的判斷。寫入後不再修改（資料庫觸發器強制）。"""
+    """系統對每個標的的判斷。寫入後不再修改（資料庫觸發器強制）。
+
+    同一事件、同一標的、同一 model_version 與 horizon 只有一筆；權重或規則改了，
+    model_version 跟著變，新判斷另外寫入，舊判斷保留（spec v0.16）。
+    """
 
     __tablename__ = "impacts"
     __table_args__ = (
         _in("confidence", CONFIDENCE, "confidence"),
         _direction(),
         CheckConstraint("horizon IN (1, 3, 5)", name="horizon_days"),
+        Index(
+            "uq_impacts_version", "event_id", "asset_id", "model_version", "horizon", unique=True
+        ),
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
@@ -418,6 +427,27 @@ class Impact(Base):
     model_version: Mapped[str] = mapped_column(Text)
     graph_as_of: Mapped[datetime] = mapped_column(UTCDateTime())
     created_at: Mapped[datetime] = _created_at()
+
+
+class ImpactPath(Base):
+    """impact 的每一條路徑（spec v0.16）：圖譜邊或因子曝險各一筆，分數是各路徑貢獻的加總。
+
+    回測與信心度依「事件類型 × 關係類型」（因子曝險再依因子）分組，所以路徑要分開存。
+    contribution = 0 是方向規則表為 0 的路徑（只顯示、不計分）。只新增不修改。
+    """
+
+    __tablename__ = "impact_paths"
+    __table_args__ = (_in("relation_type", PATH_TYPES, "relation_type"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    impact_id: Mapped[int] = mapped_column(ForeignKey("impacts.id"), index=True)
+    relation_type: Mapped[str] = mapped_column(Text)
+    # 路徑的起點：新聞主角（公司）、主題或因子
+    source_id: Mapped[str] = mapped_column(ForeignKey("entities.id"))
+    relation_id: Mapped[int | None] = mapped_column(ForeignKey("relations.id"))
+    exposure_id: Mapped[int | None] = mapped_column(ForeignKey("factor_exposures.id"))
+    contribution: Mapped[float] = mapped_column(Double)
+    path_explain: Mapped[str] = mapped_column(Text)
 
 
 class Review(Base):

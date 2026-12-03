@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## 專案現況
 
-設計規格在 [docs/spec.md](docs/spec.md)，是唯一的依據：實作前先讀相關章節，實作與規格不一致時，先問使用者要改哪一邊。里程碑 1（資料基礎）與里程碑 2（知識圖譜與因子 v0）已完成，目前進行到里程碑 3（事件抽取）。
+設計規格在 [docs/spec.md](docs/spec.md)，是唯一的依據：實作前先讀相關章節，實作與規格不一致時，先問使用者要改哪一邊。里程碑 1（資料基礎）與里程碑 2（知識圖譜與因子 v0）已完成；里程碑 3（事件抽取）的準確率已達標，測試集標註還待使用者確認。影響映射（系統架構第 3 階段，spec v0.16）已完成，下一步是里程碑 4（歷史回測）。
 
 只在 Windows 本機執行，不用 Docker。技術選型：Python 3.12（uv 管理）+ APScheduler 做擷取與排程；SQLite（WAL 模式，檔案在 `data/`，不需要安裝資料庫服務；不要引入需要編譯的擴充）；SQLAlchemy 2 + Alembic；Claude API 做事件抽取；FastAPI 後端；Next.js 前端（尚未建立）。第一次安裝見 [docs/setup-windows.md](docs/setup-windows.md)。
 
@@ -27,7 +27,8 @@ uv run finance-monitor earnings                       # 同步 30 家國際大�
 uv run finance-monitor index-weights                  # 期交所加權指數權重（只有最新一天，排程每天累積）
 uv run finance-monitor exposures                      # 估計因子敏感度與照抄隔夜基準係數（每月一版，補齊還沒估過的月份；約 10 秒）
 uv run finance-monitor extract-eval --model claude-haiku-5-5   # 用 100 則標註新聞評估事件抽取（--title-only 只給標題；需要 ANTHROPIC_API_KEY）
-uv run finance-monitor events                         # 72 小時內還沒處理的新聞 → 聚類與抽取成事件（模型用 EXTRACT_MODEL 或 --model）
+uv run finance-monitor events                         # 72 小時內還沒處理的新聞 → 聚類與抽取成事件（模型用 EXTRACT_MODEL 或 --model），新事件接著算 impacts
+uv run finance-monitor impacts                       # 補算還沒有目前 model_version 判斷的事件（不呼叫 LLM）
 uv run finance-monitor scheduler   # 啟動排程
 
 uv run pytest                                          # 全部測試；資料庫測試自動用暫存目錄的 SQLite 檔
@@ -69,6 +70,7 @@ uv run alembic revision --autogenerate -m "說明"        # 改 models.py 後產
   - `embedding.py`：fastembed 的 bge-small-en-v1.5，模型下載到 `data/models/`；測試用假的 embedder，不下載。
   - `extraction_eval.py`、`eval/extraction_testset.csv`：測試集與評分（「完全正確」的定義在檔頭）。結果寫到 `eval/results/`，`history.csv` 依 testset 雜湊區分版本。測試集標註由 Claude 起草，status 欄「待確認」的要使用者確認。
   - 排程的 `events_poll` 只有在 `.env` 設了 `ANTHROPIC_API_KEY` 與 `EXTRACT_MODEL` 才會抽取。
+- `src/finance_monitor/impacts.py`：影響映射（spec「個股映射」第三步 v0.16）。事件 → 圖譜路徑（主角、主題，經 `graph_paths`）與因子路徑（`usable_window_end` 當時的 ρ）→ 每檔標的的分數，寫入 `impacts`（加總）與 `impact_paths`（各路徑，回測依關係類型分組用；兩張表都只新增）。主題與因子路徑用 |surprise| × 事件方向，主角路徑用 surprise 本身。`compute_impacts` 不寫資料庫，回測可直接呼叫（對照組 `by_evidence=True`）。計分設定（權重、規則表、可信度係數等）的雜湊是 `model_version`，公式本身改了要把 `FORMULA_VERSION` 加一。信心度在回測完成前一律 low。
 - `src/finance_monitor/ingest/tw_sources.py`：證交所與櫃買中心的介面與解析。欄位一律依名稱取值（兩個交易所都改過欄位）。證交所限速每 3 秒一個請求，不要調快，否則會被暫時封鎖 IP。
 - `src/finance_monitor/ingest/tw_prices.py`：行情寫入、斷點續抓與 adj_close。adj_close 由 `price_adjustments`（交易所公告的參考價）往回調整算出，只能用來算報酬；還原後單日漲跌超過 11% 會警告，通常是漏了價格調整。
 - 測試：`tests/conftest.py` 的 `migrated_engine` 在 pytest 暫存目錄建新的 SQLite 檔並升級到最新 migration，不會碰到正式資料庫；`fresh_engine` 每個測試各給一個全新的資料庫。擷取的測試用假的來源，不連網。
