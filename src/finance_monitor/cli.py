@@ -375,9 +375,28 @@ def events(
         f"無關 {summary.irrelevant}、不合格式 {summary.invalid}、拒答 {summary.refused}；"
         f"輸入 {summary.input_tokens:,} tokens、輸出 {summary.output_tokens:,} tokens"
     )
+    if summary.event_ids:
+        from finance_monitor.impacts import update_impacts
+
+        result = update_impacts(pipeline.engine, summary.event_ids)
+        typer.echo(f"影響映射：{result.with_impacts} 個事件有判斷，共 {result.impacts} 筆")
     if summary.error:
         typer.echo(f"中途停止：{summary.error}", err=True)
         raise typer.Exit(1)
+
+
+@app.command()
+def impacts() -> None:
+    """替還沒有目前版本判斷的事件計算受影響的標的（知識圖譜與因子路徑，不呼叫 LLM）。
+    計分設定改了（model_version 變了）時用它補算；舊版本的判斷保留。"""
+    from finance_monitor.db import get_engine
+    from finance_monitor.impacts import model_version, update_impacts
+
+    summary = update_impacts(get_engine())
+    typer.echo(
+        f"{model_version()}：算了 {summary.events} 個事件，{summary.with_impacts} 個有判斷，"
+        f"共 {summary.impacts} 筆"
+    )
 
 
 @app.command()

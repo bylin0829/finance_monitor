@@ -266,6 +266,7 @@ def graph_inputs(session: Session) -> tuple[set[str], set[str], dict[str, str]]:
 
 @dataclass(frozen=True)
 class GraphPath:
+    source_id: str  # 路徑的起點：新聞主角或主題
     asset_id: str
     relation_type: str
     direction: int  # 0 = 只顯示路徑，不計分
@@ -320,6 +321,7 @@ def graph_paths(
         if subject in assets:  # 新聞主角就是台股公司
             paths.append(
                 GraphPath(
+                    source_id=subject,
                     asset_id=assets[subject],
                     relation_type="self",
                     direction=1,
@@ -345,6 +347,7 @@ def graph_paths(
             middle = RELATION_NAMES[e.relation_type]
         paths.append(
             GraphPath(
+                source_id=e.from_id,
                 asset_id=assets[e.to_id],
                 relation_type=e.relation_type,
                 direction=direction,

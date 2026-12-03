@@ -80,7 +80,7 @@ def _rss_poll() -> None:
 
 
 def _events_poll() -> None:
-    """新聞 → 事件。沒有設定 ANTHROPIC_API_KEY 或 EXTRACT_MODEL 時不抽取
+    """新聞 → 事件 → 受影響的標的（impacts）。沒有設定 ANTHROPIC_API_KEY 或 EXTRACT_MODEL 時不抽取
     （避免還沒選模型就開始花錢）。"""
     from finance_monitor.config import get_settings
 
@@ -109,7 +109,11 @@ def _events_poll() -> None:
         )
         _pollers["events"] = EventPipeline(engine, extractor, Embedder())
     pipeline = _pollers["events"]
-    pipeline.run()
+    summary = pipeline.run()
+    if summary.event_ids:
+        from finance_monitor.impacts import update_impacts
+
+        update_impacts(pipeline.engine, summary.event_ids)
 
 
 @dataclass(frozen=True)
@@ -148,7 +152,7 @@ JOBS: list[JobSpec] = [
     # 延遲目標：IR／官方 RSS < 10 分鐘、GDELT < 30 分鐘（GDELT 每 15 分鐘出一檔）
     JobSpec("rss_poll", _rss_poll, IntervalTrigger(minutes=5, timezone=UTC)),
     JobSpec("gdelt_poll", _gdelt_poll, IntervalTrigger(minutes=5, timezone=UTC)),
-    # 新聞 → 事件：每 5 分鐘處理新進的新聞。實體字典在排程啟動時載入，改了字典要重啟排程
+    # 新聞 → 事件 → impacts：每 5 分鐘處理新進的新聞。實體字典在排程啟動時載入，改了字典要重啟排程
     JobSpec("events_poll", _events_poll, IntervalTrigger(minutes=5, timezone=UTC)),
 ]
 

@@ -23,6 +23,7 @@ SPEC_TABLES = {
     "calendar_events",
     "calendar_scenarios",
     "impacts",
+    "impact_paths",
     "reviews",
 }
 
