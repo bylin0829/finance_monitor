@@ -371,7 +371,7 @@ LLM 只負責「讀新聞、填表格」，不負責挑個股。個股由知識�
 **實作細節（v0.15）**
 
 - 輸入：標題，加上 RSS 的摘要（articles.summary；GDELT 沒有摘要，只有標題）。不抓網頁。
-- 候選實體：公司、國家與機構用關鍵字比對（名稱、別名、美股代碼），只列新聞裡提到的，最多 25 個；這樣「實體一定是新聞提到的」，模型不會憑印象補上供應鏈上的公司。台股公司的英文名稱在 `seeds/tw_aliases.csv`，國家與機構在 `seeds/agencies.csv`（Fed、美國商務部、中國商務部等 24 個；中國的 id 是 CN，因為 CHINA 是因子代碼）。主題與因子是抽象概念，不比對，完整清單（含主題的 positive\_means）直接寫在提示裡。
+- 候選實體：公司、國家與機構用關鍵字比對（名稱、別名、美股代碼），只列新聞裡提到的，最多 25 個；這樣「實體一定是新聞提到的」，模型不會憑印象補上供應鏈上的公司。台股公司的英文名稱在 `seeds/tw_aliases.csv`，國家與機構在 `seeds/agencies.csv`（Fed、美國商務部、中國商務部等 27 個；中國的 id 是 CN，因為 CHINA 是因子代碼）；30 家大廠以外、新聞常出現的公司（OpenAI、SoftBank、Arm、騰訊、華為、中芯、Lam Research 等 17 家）在 `seeds/other_companies.csv`，只用來辨識主角，要產生台股影響還要在 relations.csv 建邊。主題與因子是抽象概念，不比對，完整清單（含主題的 positive\_means）直接寫在提示裡。
 - 輸出格式和上面的範例相同，比原始設計多了 relevant（與台股無關時為 false，其餘欄位給空值）與 unknown\_entities；themes 帶 direction（以 positive\_means 為準，最多 2 個）；拿掉 direction\_for\_subject，因為 surprise 的正負號已經表達對主角的好壞。entities 的 role 只有 subject（主角，最多 2 個）與 related（新聞直接提到的相關實體）。
 - 提示的補充規則：主題從嚴，只標新聞本身陳述的變數（通常 1 個），單一公司的財報、接單、合作、產品新聞不標主題，例外是公司的數字本身就是主題變數（雲端與 AI 業者的資料中心資本支出 → cloud\_capex、晶圓代工與半導體公司的蓋廠擴產 → fab\_construction、電動車廠的交車量 → ev）；主角的判定：有具體機構時用機構不用國家、兩國政府共同宣布的協議兩國都是主角（公司合作仍以賣方為主角）、價格因外部事件變動時沒有主角；違反出口管制與晶片走私屬 TRADE，金融制裁屬 GEO，政府入股或介入特定公司屬 REG；公司事件不選因子（影響由知識圖譜處理）；運價用主題 container\_freight、不選 FREIGHT（因子還沒有歷史）；記憶體與面板報價用主題。股價評論、分析師評等與目標價、「該不該買」的文章、產品評測與優惠、和經濟無關的公司花絮都是 relevant = false。
 - 範例 13 則：9 種事件類型各一則，MACRO 與 COMM 各多一則，加上 2 則無關。
@@ -556,7 +556,7 @@ R 為個股報酬，R\_m 為加權指數（或該股所屬產業指數）報酬�
 
 - 「LLM 事件抽取」補上實作細節：輸入、候選實體的比對方式、輸出格式的調整（relevant、themes 帶方向、拿掉 direction\_for\_subject）、範例數、重跑與送人工、模型選擇方式、測試集與準確率的定義；新增「事件聚類與三個分數」。
 - 資料庫：新增 extractions（抽取紀錄）與 event\_entities（事件的實體與主題）；articles 新增 summary 與 embedding。
-- 新增 `seeds/agencies.csv`（國家與機構）與 `seeds/tw_aliases.csv`（台股公司英文名稱）；國際大廠的別名補上英文簡稱與執行長姓名，供候選實體比對。
+- 新增 `seeds/agencies.csv`（國家與機構）、`seeds/other_companies.csv`（30 家大廠以外的常見公司）與 `seeds/tw_aliases.csv`（台股公司英文名稱）；國際大廠的別名補上英文簡稱與執行長姓名，供候選實體比對。
 - 已決定事項：抽取的輸入、文字向量、測試集的標註方式、模型的選擇方式。
 
 **v0.14 修改紀錄**（2026-12-03，實作知識圖譜時調整）

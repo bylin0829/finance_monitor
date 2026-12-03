@@ -62,7 +62,7 @@ uv run alembic revision --autogenerate -m "說明"        # 改 models.py 後產
 - `src/finance_monitor/abnormal.py`：異常報酬（上市對「扣除自身的加權指數」、上櫃對櫃買指數，β 用 t 之前 120 天），基準係數與之後的回測都經過 `load_abnormal_returns`。權重來自 `index_weights`（`ingest/index_weights.py` 抓期交所），沒有快照的日子依股價與指數漲跌推算。
 - `src/finance_monitor/baseline.py`：「照抄隔夜」基準係數，費半、那斯達克 100 與個股本身的 ADR 對異常報酬（model = baseline，門檻與已反映程度用這組）和原始報酬（baseline_raw，只在回測報告對照）各迴歸一次。不論 t 值都存；`predict` 只用 |t| 最大的那一個指標。版本規則同因子，但要多 120 天歷史，第一版是 2024-07。
 - 事件抽取（spec「LLM 事件抽取」v0.15）：
-  - `candidates.py`：候選實體＝名稱或別名出現在標題、摘要裡的公司、國家、機構（`=` 開頭的別名區分大小寫）。別名來源：`seeds/intl_companies.csv`、`seeds/tw_aliases.csv`（台股英文名稱）、`seeds/agencies.csv`（國家與機構，中國是 CN），都經 `universe-sync` 寫入 entities。主題與因子不比對，完整清單在提示裡。
+  - `candidates.py`：候選實體＝名稱或別名出現在標題、摘要裡的公司、國家、機構（`=` 開頭的別名區分大小寫）。別名來源：`seeds/intl_companies.csv`、`seeds/tw_aliases.csv`（台股英文名稱）、`seeds/agencies.csv`（國家與機構，中國是 CN）、`seeds/other_companies.csv`（30 家以外的常見公司，沒有圖譜邊，只用來辨識主角），都經 `universe-sync` 寫入 entities。主題與因子不比對，完整清單在提示裡。
   - `extraction_prompt.py`：規則、範例與 JSON schema。改這個檔（或 themes.csv）會改變 `prompt_version`，之後一定要重跑 `extract-eval` 和歷史最佳比較，下降就不能上線。`test_examples_follow_the_rules` 檢查範例本身合規。
   - `extraction.py`：呼叫 Claude API（structured outputs、系統提示快取、Opus／Sonnet 開 server-side fallback），`validate` 檢查規則；不合規則重跑一次，再失敗 invalid。測試用假的 client（`client.beta.messages.create`）。
   - `events.py`：新聞 → 事件。72 小時內相似度 ≥ 0.86 的視為同一報導（duplicate，不呼叫 LLM）；新穎度、可信度規則在檔頭。每則新聞在 `extractions` 留一筆，沒有紀錄的才是「待處理」。API 錯誤時整輪停下、下一輪續做。
