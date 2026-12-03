@@ -11,3 +11,7 @@ run_at,testset,prompt_version,model,effort,mode,n,confirmed,strict,relevance,eve
 2026-12-03T04:10:41+00:00,t-dd727451b5,p-ef67dbeafd,claude-opus-5-5,low,title,100,0,0.7700,0.9700,0.9750,0.8375,0.9250,0.8875,0,10,0.6328,20261203-041041_claude-opus-5-5_title_p-ef67dbeafd.jsonl
 2026-12-03T04:15:13+00:00,t-964daa0475,p-ef67dbeafd,claude-haiku-5-5,low,full,100,0,0.8800,0.9800,0.9630,0.9136,0.9630,0.8642,0,0,0.0237,20261203-041513_claude-haiku-5-5_full_p-ef67dbeafd.jsonl
 2026-12-03T04:16:16+00:00,t-964daa0475,p-ef67dbeafd,claude-haiku-5-5,low,title,100,0,0.7600,0.9200,0.9737,0.8421,0.9211,0.8816,0,10,0.0225,20261203-041616_claude-haiku-5-5_title_p-ef67dbeafd.jsonl
+2026-12-03T04:43:11+00:00,t-015184660d,p-aa4554bcfd,claude-haiku-5-5,low,full,100,0,0.9000,0.9900,0.9877,0.9506,0.9383,0.8889,0,0,0.0250,20261203-044311_claude-haiku-5-5_full_p-aa4554bcfd.jsonl
+2026-12-03T04:44:15+00:00,t-015184660d,p-aa4554bcfd,claude-haiku-5-5,low,title,100,0,0.8200,0.9800,0.9875,0.8250,0.9625,0.8875,0,9,0.0228,20261203-044415_claude-haiku-5-5_title_p-aa4554bcfd.jsonl
+2026-12-03T04:45:51+00:00,t-015184660d,p-a5dfdd6c89,claude-haiku-5-5,low,full,100,0,0.9000,0.9700,0.9747,0.9873,0.9367,0.8734,0,0,0.0251,20261203-044551_claude-haiku-5-5_full_p-a5dfdd6c89.jsonl
+2026-12-03T04:46:47+00:00,t-015184660d,p-a5dfdd6c89,claude-haiku-5-5,low,title,100,0,0.8300,0.9700,0.9873,0.8481,0.9494,0.8987,0,9,0.0220,20261203-044647_claude-haiku-5-5_title_p-a5dfdd6c89.jsonl
