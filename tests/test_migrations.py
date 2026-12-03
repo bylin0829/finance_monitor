@@ -115,6 +115,37 @@ def test_impacts_are_immutable(migrated_engine: Engine):
         trans.rollback()
 
 
+def test_factor_exposures_are_immutable_and_check_model(migrated_engine: Engine):
+    """0003 用 batch 模式重建了 factor_exposures，觸發器要跟著重建。"""
+    insert = text(
+        "INSERT INTO factor_exposures (asset_id, regressor_id, model, rho, beta, t_stat, n, "
+        "lag_days, window_end) VALUES ('tw:2330', 'idx:SOX', :m, 0.1, 0.1, 2, 250, 1, "
+        "'2026-10-30') RETURNING id"
+    )
+    with migrated_engine.connect() as conn:
+        trans = conn.begin()
+        conn.execute(
+            text(
+                "INSERT INTO assets (id, asset_type, code, name, timezone) VALUES "
+                "('tw:2330', 'tw_stock', '2330', '台積電', 'Asia/Taipei'), "
+                "('idx:SOX', 'index', 'SOX', '費半', 'America/New_York')"
+            )
+        )
+        row_id = conn.execute(insert, {"m": "baseline_raw"}).scalar_one()
+        with pytest.raises(DBAPIError, match="CHECK"):
+            with conn.begin_nested():
+                conn.execute(insert, {"m": "unknown"})
+        with pytest.raises(DBAPIError, match="append-only"):
+            with conn.begin_nested():
+                conn.execute(
+                    text("UPDATE factor_exposures SET rho = 0 WHERE id = :id"), {"id": row_id}
+                )
+        with pytest.raises(DBAPIError, match="append-only"):
+            with conn.begin_nested():
+                conn.execute(text("DELETE FROM factor_exposures WHERE id = :id"), {"id": row_id})
+        trans.rollback()
+
+
 def test_relations_trigger_locks_every_column(migrated_engine: Engine):
     """relations 加了欄位卻沒更新觸發器時，這個測試會失敗。"""
     columns = {c["name"] for c in inspect(migrated_engine).get_columns("relations")}

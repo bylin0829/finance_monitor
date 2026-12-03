@@ -22,13 +22,13 @@ from bisect import bisect_left, bisect_right
 from collections import defaultdict
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 
 from sqlalchemy import Engine, select
 from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.orm import Session
 
-from finance_monitor.clock import taipei_today
+from finance_monitor.clock import TAIPEI, taipei_today, to_utc
 from finance_monitor.db.models import Asset, FactorExposure, Price
 from finance_monitor.factors import FACTORS, PROXY_SIGN
 from finance_monitor.ingest.tw_prices import INDEX_ASSET_IDS, TWSE
@@ -124,13 +124,13 @@ def weekly_pairs(
     return xs[-WEEKLY_WINDOW:], ys[-WEEKLY_WINDOW:]
 
 
-def month_ends(tw_dates: list[date], *, today: date) -> list[date]:
-    """每月最後一個台股交易日，只取已經過了 SETTLE_DAYS 天、且前面有 WINDOW 天歷史的月份。"""
+def month_ends(tw_dates: list[date], *, today: date, history: int = WINDOW) -> list[date]:
+    """每月最後一個台股交易日，只取已經過了 SETTLE_DAYS 天、且前面有 history 天歷史的月份。"""
     last: dict[tuple[int, int], date] = {}
     for d in tw_dates:
         last[(d.year, d.month)] = d
     current = (today.year, today.month)
-    earliest = tw_dates[WINDOW] if len(tw_dates) > WINDOW else None
+    earliest = tw_dates[history] if len(tw_dates) > history else None
     return [
         d
         for key, d in sorted(last.items())
@@ -144,7 +144,7 @@ def month_ends(tw_dates: list[date], *, today: date) -> list[date]:
 # ---------- 讀資料與寫入 ----------
 
 
-def _load_series(session: Session, asset_ids: list[str]) -> dict[str, Series]:
+def load_series(session: Session, asset_ids: list[str]) -> dict[str, Series]:
     rows = session.execute(
         select(Price.asset_id, Price.date, Price.close, Price.adj_close)
         .where(Price.asset_id.in_(asset_ids))
@@ -228,7 +228,7 @@ def update_exposures(
                 select(Asset.id).where(Asset.asset_type == "tw_stock").order_by(Asset.id)
             )
         )
-        series = _load_series(session, [CALENDAR_ASSET, *proxy_ids, *stock_ids])
+        series = load_series(session, [CALENDAR_ASSET, *proxy_ids, *stock_ids])
         done = set(
             session.scalars(
                 select(FactorExposure.window_end).where(FactorExposure.model == "factor").distinct()
@@ -276,6 +276,38 @@ def update_exposures(
         if progress:
             progress(window_end, len(rows))
     return summary
+
+
+def usable_window_end(session: Session, model: str, as_of: datetime) -> date | None:
+    """as_of 當時已經估好的最新版本：window_end + SETTLE_DAYS 早於 as_of 的台北日期。
+
+    排程在台北早上才估，所以 window_end + SETTLE_DAYS 當天的事件不用那一版（保守）。
+    """
+    cutoff = to_utc(as_of).astimezone(TAIPEI).date() - timedelta(days=SETTLE_DAYS)
+    return session.scalar(
+        select(FactorExposure.window_end)
+        .where(FactorExposure.model == model, FactorExposure.window_end < cutoff)
+        .order_by(FactorExposure.window_end.desc())
+        .limit(1)
+    )
+
+
+def exposures_as_of(
+    session: Session, asset_id: str, model: str, as_of: datetime
+) -> list[FactorExposure]:
+    """as_of 當時可以用的那一版裡，asset_id 的所有係數（回測與上線判斷都要經過這裡）。"""
+    window_end = usable_window_end(session, model, as_of)
+    if window_end is None:
+        return []
+    return list(
+        session.scalars(
+            select(FactorExposure).where(
+                FactorExposure.asset_id == asset_id,
+                FactorExposure.model == model,
+                FactorExposure.window_end == window_end,
+            )
+        )
+    )
 
 
 def daily_update(engine: Engine | None = None) -> ExposureSummary:

@@ -177,16 +177,26 @@ def earnings() -> None:
 
 @app.command()
 def exposures() -> None:
-    """估計因子敏感度（每月一版，補齊所有還沒估過的月份；第一次會回推到 2024 年初）。"""
+    """估計因子敏感度與「照抄隔夜」基準係數（每月一版，補齊所有還沒估過的月份；
+    第一次會回推到 2024 年初）。"""
+    from finance_monitor.baseline import update_baseline
     from finance_monitor.db import get_engine
     from finance_monitor.exposures import update_exposures
 
+    engine = get_engine()
     summary = update_exposures(
-        get_engine(), progress=lambda end, n: typer.echo(f"{end}: 顯著 {n} 筆")
+        engine, progress=lambda end, n: typer.echo(f"因子 {end}: 顯著 {n} 筆")
     )
-    typer.echo(f"新增 {len(summary.versions)} 個版本、{summary.rows} 筆")
+    typer.echo(f"因子敏感度：新增 {len(summary.versions)} 個版本、{summary.rows} 筆")
     for code, reason in summary.skipped_factors.items():
         typer.echo(f"{code}: 略過（{reason}）", err=True)
+    base = update_baseline(engine, progress=lambda end, n: typer.echo(f"基準 {end}: {n} 筆"))
+    typer.echo(
+        f"照抄隔夜基準：新增 {len(base.versions)} 個版本，"
+        f"異常報酬 {base.rows['baseline']} 筆、原始報酬 {base.rows['baseline_raw']} 筆"
+    )
+    for regressor_id, reason in base.skipped.items():
+        typer.echo(f"{regressor_id}: 略過（{reason}）", err=True)
 
 
 @app.command()

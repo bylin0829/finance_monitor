@@ -1,4 +1,4 @@
-# 國際新聞 → 台股個股影響分析：設計規格 v0.11
+# 國際新聞 → 台股個股影響分析：設計規格 v0.12
 
 Dec 1, 2026 · @Danny
 
@@ -39,7 +39,7 @@ Dec 1, 2026 · @Danny
 | 開盤後漂移命中率 | 預測方向與「新聞後第一個開盤價 → 第 5 個交易日收盤」異常報酬方向一致的比例（只計信心度「高」） | > 52% |
 | 延遲 | 新聞發布到出現在網站的時間 | IR／官方 RSS < 10 分鐘；GDELT < 30 分鐘（GDELT 每 15 分鐘更新一次） |
 
-「照抄隔夜」基準的定義見「驗證方法」一節。
+「照抄隔夜」基準的定義見「驗證方法」一節。回測報告另外列出「照抄隔夜」對原始報酬的命中率作為對照，不作為門檻（v0.12）。
 
 ## 系統架構
 
@@ -300,7 +300,7 @@ Dec 1, 2026 · @Danny
 | assets | id, asset\_type（tw\_stock / index / fx / rate / commodity / adr / future）, code, name, entity\_id, market, timezone | 所有標的與市場指標：台股個股、加權與產業指數、因子代理指標、隔夜指標。因子代理指標的 entity\_id 指向該因子（例：費城半導體 → SEMI） |
 | prices | asset\_id, date, open, high, low, close, volume, adj\_close | 日線行情，涵蓋 assets 表所有標的；adj\_close 由 price\_adjustments 計算 |
 | price\_adjustments | asset\_id, ex\_date, kind（ex\_rights / capital\_reduction / par\_value\_change）, prev\_close, ref\_price, source | 除權息、減資、變更面額造成的價格基準變動，數值取交易所公告的參考價 |
-| factor\_exposures | asset\_id, regressor\_id, model（factor / baseline）, rho, beta, t\_stat, n, lag\_days, window\_end, estimated\_at | 因子敏感度與「照抄隔夜」基準的迴歸係數；只新增不覆蓋。regressor\_id 指向 assets：因子模型是因子的代理指標，基準模型是隔夜指標（ADR 不是因子，所以不用 factor\_id） |
+| factor\_exposures | asset\_id, regressor\_id, model（factor / baseline / baseline\_raw）, rho, beta, t\_stat, n, lag\_days, window\_end, estimated\_at | 因子敏感度與「照抄隔夜」基準的迴歸係數；只新增不覆蓋。regressor\_id 指向 assets：因子模型是因子的代理指標，基準模型是隔夜指標（ADR 不是因子，所以不用 factor\_id）。baseline 對異常報酬迴歸，baseline\_raw 對原始報酬迴歸，只作對照 |
 | overnight\_snapshots | taken\_at, asset\_id, last\_price, last\_trade\_at, ref\_close | 每天 08:45 抓的隔夜指標最新報價 |
 | calendar\_events | id, scheduled\_at, kind（data / central\_bank / earnings）, entity\_id, indicator, consensus, consensus\_source, previous, actual, actual\_source, released\_at | 經濟行事曆 |
 | calendar\_scenarios | calendar\_event\_id, scenario（above / below）, asset\_id, score, path\_explain, computed\_at | 公布前算好的劇本 |
@@ -365,6 +365,8 @@ AR_{s,t} = R_{s,t} - \beta_s \times R_{m,t}
 
 R 為個股報酬，R\_m 為加權指數（或該股所屬產業指數）報酬，β 用事件前 120 個交易日估計。觀察窗口取 1 日、3 日、5 日的累積異常報酬。
 
+- 實作細節（v0.12）：R 用還原價的日報酬，停牌日不計；上市個股的 R\_m 用加權指數，上櫃個股用櫃買指數（第一版不用產業指數）。第 t 天的 β 用 t 之前 120 個台股交易日（不含 t），有效樣本少於 100 天的日子沒有異常報酬。不含截距項，和上式相同。
+
 **台股特有的時間對齊**
 
 - 台股 13:30 收盤。13:30 之後才出現的新聞（多數美國新聞、美股財報都在台灣夜間），反應落在**下一個交易日開盤**。
@@ -376,6 +378,13 @@ R 為個股報酬，R\_m 為加權指數（或該股所屬產業指數）報酬�
 
 - 對每檔個股，用隔夜指標的變動迴歸隔日異常報酬，估計基準係數，存入 factor\_exposures（model = baseline）。隔夜指標：個股本身的 ADR（若有）、費城半導體、那斯達克 100。估計方式比照因子敏感度：過去 250 個交易日、只用事件前已估好的係數。
 - 基準預測 = 係數 × 前一個美國交易日的隔夜指標變動，取正負號。
+- 實作細節（v0.12）：
+  - 個股與 ADR 的對應記在 `seeds/market_assets.csv` 的 tw\_asset\_id 欄（台積電、聯電、日月光投控、中華電）。
+  - 每檔個股對每個隔夜指標各做單變量迴歸（被解釋變數是隔日異常報酬），指標變動用對數報酬，時間對齊、250 天窗口、最少 200 天有效樣本、版本與回測可用時點都和因子敏感度相同。異常報酬的 β 要再往前 120 天，所以 2023-01 起的行情第一版是 2024-07。
+  - 和因子不同，不論 t 值大小都存，每檔個股都有基準預測，才能在同一批樣本上比較。
+  - 基準預測只用該版本 |t| 最大的那一個指標，不把幾個指標加總：費半、那斯達克與 ADR 彼此高度相關，加總會重複計算同一個衝擊。缺報價的指標不列入選擇。
+  - 實測（2024-08 到 2026-11，每月用前一版係數預測下個月，約 8.4 萬個「個股 × 日」）：對異常報酬的方向命中率約 50%，有 ADR 的 4 檔約 53%（隔夜大漲大跌的日子約 55%）；多變量迴歸沒有比較好。同樣的做法改成預測原始報酬，命中率約 57%（隔夜大漲大跌的日子約 68%）。隔夜行情反映的大多是整個大盤，異常報酬扣掉了這部分，所以對異常報酬而言，「照抄隔夜」基準只在有 ADR 的個股上比擲銅板好。台積電佔加權指數的比重很高，ADR 的資訊已經進入大盤，對異常報酬的係數接近 0。
+  - 因此同一組隔夜指標另外對原始報酬迴歸，存成 model = baseline\_raw，規則（窗口、版本月份、只用 |t| 最大的指標）完全相同。回測報告同時列出兩個基準：信心度「高」的門檻與成功指標用異常報酬的基準（baseline）；原始報酬的基準只作對照，用來看「隔天漲跌」本身有多少已經寫在隔夜行情裡。已反映程度也用 baseline。
 - 方向命中率一律和基準在**同一批樣本**上比較，報告兩者的差距。
 - 依新聞時間分三組統計，因為隔夜市場來不來得及反應差很多：
   - 美股收盤前出現（隔夜市場已完整反應）。
@@ -489,6 +498,17 @@ R 為個股報酬，R\_m 為加權指數（或該股所屬產業指數）報酬�
 - 新聞篩選與來源存成版控裡的 CSV：`seeds/news_watchlist.csv`（關鍵字名單，比對標題）與 `seeds/news_feeds.csv`（官方 RSS）。去重先比網址（去掉追蹤參數），再比正規化標題的雜湊，時間窗 7 天；RSS 裡發布超過 7 天的舊稿不寫入（v0.8）。
 - 經濟行事曆先做美國總經（CPI、非農、GDP、PCE、ISM 製造業）與 FOMC；中國的 PMI、CPI、出口先不做；30 家大廠的財報日另開一個功能。CPI 與非農的排程用 FRED API 金鑰取得（v0.9）。
 - 30 家大廠的財報日：歷史用 SEC EDGAR 的 8-K Item 2.02 送件時間（2023-01 起），未來 60 天用 Nasdaq 財報日曆；沒有美國掛牌（三星、SK hynix、Maersk、Hapag-Lloyd、Adidas、Airbus）與外國私人發行人的歷史（ASML、GlobalFoundries）暫時沒有來源。30 家大廠名單存成 `seeds/intl_companies.csv`，寫入 entities（v0.10）。
+
+**已決定事項**（2026-12-03）
+
+- 「照抄隔夜」基準同時估計對異常報酬（baseline）與對原始報酬（baseline\_raw）兩組係數。信心度「高」的門檻與成功指標用 baseline；baseline\_raw 只在回測報告中對照（v0.12）。
+
+**v0.12 修改紀錄**（2026-12-03，實作「照抄隔夜」基準係數時調整）
+
+- 「驗證方法」補上異常報酬與「照抄隔夜」基準的實作細節：上櫃個股用櫃買指數、β 的窗口、ADR 對應、基準係數不論 t 值都存、基準預測只用 |t| 最大的指標，以及第一次估計的實測命中率。
+- `seeds/market_assets.csv` 新增 tw\_asset\_id 欄，記錄 ADR 對應的台股。
+- factor\_exposures.model 新增 baseline\_raw（對原始報酬的基準係數，只作對照）；成功指標註明回測報告另列原始報酬基準。
+- 已決定事項：兩組基準的用途。
 
 **v0.11 修改紀錄**（2026-12-03，實作因子敏感度估計時調整）
 

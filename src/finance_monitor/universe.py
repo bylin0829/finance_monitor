@@ -74,7 +74,19 @@ def read_market_assets(path: Path = MARKET_ASSETS_CSV) -> list[dict[str, str]]:
             )
         if row["market"] in TW_MARKETS:
             raise ValueError(f"{path.name} 第 {i} 行：台股行情由 tw_universe.csv 管理")
+        tw_asset_id = row.get("tw_asset_id", "")
+        if tw_asset_id and (row["asset_type"] != "adr" or not tw_asset_id.startswith("tw:")):
+            raise ValueError(
+                f"{path.name} 第 {i} 行：tw_asset_id 只用在 ADR，指向台股（tw:…）：{tw_asset_id}"
+            )
     return rows
+
+
+def adr_underlyings(rows: list[dict[str, str]] | None = None) -> dict[str, str]:
+    """台股 asset_id → 它的 ADR asset_id（market_assets.csv 的 tw_asset_id 欄）。
+    「照抄隔夜」基準用個股本身的 ADR 當迴歸變數；這個對應只在 CSV，不寫入 assets。"""
+    rows = rows if rows is not None else read_market_assets()
+    return {r["tw_asset_id"]: r["id"] for r in rows if r.get("tw_asset_id")}
 
 
 def sync_assets(session: Session, rows: list[dict[str, str]]) -> SyncResult:

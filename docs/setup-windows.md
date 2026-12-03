@@ -55,13 +55,13 @@ uv run finance-monitor earnings        # 同步財報日：歷史（SEC 8-K）�
 
 歷史財報日要用 SEC EDGAR，需要在 `.env` 設定 `CONTACT_EMAIL`（沒設定就只抓 Nasdaq 的未來日期）。未來日期是預估時間，公司送出 8-K 後會自動換成實際時間。三星、SK hynix、Maersk、Hapag-Lloyd、Adidas、Airbus 沒有美國掛牌，ASML 與 GlobalFoundries 不送 8-K，這幾家目前沒有歷史資料。排程每天台北 07:10 自動同步。
 
-## 5. 因子敏感度
+## 5. 因子敏感度與照抄隔夜基準
 
 ```powershell
-uv run finance-monitor exposures   # 估計每檔台股對 9 個因子的敏感度（每月一版）
+uv run finance-monitor exposures   # 估計每檔台股對 9 個因子的敏感度與照抄隔夜基準係數（每月一版）
 ```
 
-要先回補台股行情與市場指標。第一次會從 2024-01 起回推每個月的版本，約 6 秒；之後排程每天台北 07:30 檢查，月底過 10 天才估新的一版。FREIGHT（SCFI）要累積滿 52 週才有敏感度，在那之前會顯示略過。
+要先回補台股行情與市場指標。第一次會回推每個月的版本（因子從 2024-01、基準從 2024-07 起），約 10 秒；之後排程每天台北 07:30 檢查，月底過 10 天才估新的一版。FREIGHT（SCFI）要累積滿 52 週才有敏感度，在那之前會顯示略過。
 
 ## 備份
 
