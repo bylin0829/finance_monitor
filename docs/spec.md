@@ -1,4 +1,4 @@
-# 國際新聞 → 台股個股影響分析：設計規格 v0.14
+# 國際新聞 → 台股個股影響分析：設計規格 v0.15
 
 Dec 1, 2026 · @Danny
 
@@ -302,10 +302,12 @@ Dec 1, 2026 · @Danny
 
 | 資料表 | 主要欄位 | 說明 |
 | --- | --- | --- |
-| articles | id, source, url, title, published\_at, first\_seen\_at, lang, body\_hash, ingest\_mode（live / backfill） | 每則原始新聞；body\_hash 用來去重（第一版沒有全文，用正規化後的標題計算）；ingest\_mode 區分即時與回補，命中率要分開統計 |
+| articles | id, source, url, title, published\_at, first\_seen\_at, lang, body\_hash, ingest\_mode（live / backfill）, summary, embedding | 每則原始新聞；body\_hash 用來去重（第一版沒有全文，用正規化後的標題計算）；ingest\_mode 區分即時與回補，命中率要分開統計；summary 是 RSS 摘要（GDELT 沒有），只給事件抽取用；embedding 是標題的文字向量（float32 位元組），事件聚類用 |
+| extractions | id, article\_id, status（ok / irrelevant / duplicate / invalid / refused）, prompt\_version, model, input\_mode（full / title）, output, error, duplicate\_of, similarity, event\_id, input\_tokens, output\_tokens, created\_at | 每則新聞的抽取紀錄：LLM 原始輸出留存備查，也標記這則新聞已處理；duplicate 是同一則報導的轉載，沒有呼叫 LLM |
 | events | id, event\_type, summary\_zh, surprise, surprise\_source, novelty, credibility, first\_article\_id, calendar\_event\_id, created\_at | 聚類後的事件，一個事件對多則新聞；surprise\_source 為 consensus／market\_implied／guidance／llm |
 | event\_articles | event\_id, article\_id | 事件與新聞的多對多關係 |
 | event\_factors | event\_id, factor\_id, direction | 事件影響的因子，每個事件最多 2 個 |
+| event\_entities | event\_id, entity\_id, role（subject / related / theme）, direction | 事件的主角、相關實體與主題；主題的 direction 以 positive\_means 為準，最多 2 個 |
 | entities | id, type（company / theme / country / agency / factor）, name, aliases\[\], us\_ticker, tw\_code | 實體字典；台股公司 tw\_code 為股票代號；因子也是實體 |
 | relations | from\_id, to\_id, relation\_type, direction, weight, exposure, source\_note, verified\_at, valid\_from, valid\_to, created\_at, evidence\_from, role | 知識圖譜的邊；修改時不覆蓋，舊邊填 valid\_to、另新增一筆。valid\_from 是系統得知的日期，evidence\_from 是公開資料最早可查到的日期，role 是 path\_explain 的簡短說明 |
 | assets | id, asset\_type（tw\_stock / index / fx / rate / commodity / adr / future）, code, name, entity\_id, market, timezone | 所有標的與市場指標：台股個股、加權與產業指數、因子代理指標、隔夜指標。因子代理指標的 entity\_id 指向該因子（例：費城半導體 → SEMI） |
@@ -338,18 +340,19 @@ LLM 只負責「讀新聞、填表格」，不負責挑個股。個股由知識�
 
 ```json
 {
+  "relevant": true,
   "event_type": "EARN",
   "summary_zh": "NVIDIA 上修下一季營收指引，高於市場預期",
   "entities": [
     {"entity_id": "NVDA", "role": "subject"}
   ],
-  "themes": ["ai_server"],
+  "themes": [{"theme_id": "ai_server", "direction": 1}],
   "factors": [],
-  "direction_for_subject": 1,
   "surprise": 1.5,
   "surprise_basis": "指引高於分析師共識",
   "is_rumor": false,
-  "evidence": "原文中支持判斷的一句話"
+  "evidence": "原文中支持判斷的一句話",
+  "unknown_entities": []
 }
 ```
 
@@ -364,6 +367,32 @@ LLM 只負責「讀新聞、填表格」，不負責挑個股。個股由知識�
 - 附 10 則人工標註好的範例，涵蓋每個事件類型，其中至少 2 則是「與台股無關」，讓模型學會放棄。
 - 事件聚類（判斷是否為同一事件）用文字向量相似度加上 72 小時時間窗，不交給 LLM，節省成本。72 小時內的新聞只有幾千則，相似度在 Python 裡計算，向量存成一般欄位（float32 位元組），不用向量資料庫。
 - 每次更改提示都用同一組 100 則測試新聞重跑，準確率不能下降才上線。
+
+**實作細節（v0.15）**
+
+- 輸入：標題，加上 RSS 的摘要（articles.summary；GDELT 沒有摘要，只有標題）。不抓網頁。
+- 候選實體：公司、國家與機構用關鍵字比對（名稱、別名、美股代碼），只列新聞裡提到的，最多 25 個；這樣「實體一定是新聞提到的」，模型不會憑印象補上供應鏈上的公司。台股公司的英文名稱在 `seeds/tw_aliases.csv`，國家與機構在 `seeds/agencies.csv`（Fed、美國商務部、中國商務部等 24 個；中國的 id 是 CN，因為 CHINA 是因子代碼）。主題與因子是抽象概念，不比對，完整清單（含主題的 positive\_means）直接寫在提示裡。
+- 輸出格式和上面的範例相同，比原始設計多了 relevant（與台股無關時為 false，其餘欄位給空值）與 unknown\_entities；themes 帶 direction（以 positive\_means 為準，最多 2 個）；拿掉 direction\_for\_subject，因為 surprise 的正負號已經表達對主角的好壞。entities 的 role 只有 subject（主角，最多 2 個）與 related（新聞直接提到的相關實體）。
+- 提示的補充規則：公司事件不選因子（影響由知識圖譜處理）；運價用主題 container\_freight、不選 FREIGHT（因子還沒有歷史）；記憶體與面板報價用主題。股價評論、分析師評等與目標價、「該不該買」的文章、產品評測與優惠、和經濟無關的公司花絮都是 relevant = false。
+- 範例 13 則：9 種事件類型各一則，MACRO 與 COMM 各多一則，加上 2 則無關。
+- 用 Claude API 的 structured outputs 保證輸出是合法 JSON；其餘規則（實體在候選名單、主題與因子最多 2 個、surprise 在 ±2 之間）由程式檢查。不在候選名單的實體不算錯，移到 unknown\_entities。不合規則時帶著錯誤說明重跑一次，再失敗記為 invalid 送人工；模型拒答記為 refused。Opus 與 Sonnet 開啟 server-side fallback（拒答時由其他模型接手），實際回應的模型記在 extractions.model。
+- 系統提示（規則、主題、因子、範例）每則新聞都相同，開提示快取；每則新聞不同的部分放在 user 訊息。
+- 模型與思考深度是設定值（EXTRACT\_MODEL、EXTRACT\_EFFORT，預設 low）。EXTRACT\_MODEL 空白時排程不抽取，避免還沒選定模型就開始花錢。
+- prompt\_version 是提示內容（含範例、主題清單與 JSON schema）的雜湊，提示一改就變。
+- 測試集是 `eval/extraction_testset.csv`（100 則，至少 18 則無關、9 種事件類型各至少 6 則、約 25 則有 RSS 摘要），由 Claude 起草標註、使用者逐則確認（status 欄由「待確認」改為「已確認」）；還有待確認的標註時，準確率只能當參考。`extract-eval` 跑一次測試集，逐則結果與摘要存在 `eval/results/`，並和同一模型、同一模式、同一版測試集的歷史最佳比較。
+- 「事件類型與實體都正確」定義為完全正確：是否相關判斷正確（無關的新聞判斷為無關就算對）；相關的新聞，事件類型、主角集合、主題集合（只比 id）都和標註相同。主題方向、因子（含方向）、相關實體、surprise 正負號另外列出一致率。正確的主角不在候選名單時另外計數，那是字典要補別名，不是提示的問題。
+- 「只有標題」的準確率用 `extract-eval --title-only` 量測。
+
+**事件聚類與三個分數（v0.15）**
+
+- 文字向量用本機的 BAAI/bge-small-en-v1.5（fastembed，CPU，384 維，免金鑰），輸入是去掉站名後綴的標題。
+- 每則即時新聞依 first\_seen\_at 先後處理，和 72 小時內、first\_seen\_at 不晚於自己的已處理新聞比餘弦相似度：
+  - ≥ 0.86 視為同一則報導（轉載、改寫標題）：不呼叫 LLM，沿用先到那則的結果；先到那則有事件時，這則加入該事件（event\_articles）。官方來源（RSS）不併入傳聞（可信度 C）的事件，因為正式公告是新的資訊。
+  - 其餘的呼叫 LLM。相關的新聞建立一個事件，新穎度 = 1（和 72 小時內既有事件的最高相似度 < 0.78）到 0（≥ 0.86）線性遞減，代表同一事件的追蹤報導。
+  - 門檻是用 2026-12-02 的 293 則新聞目測定的初始值，之後依實際聚類結果調整。
+- 只處理 72 小時內首次看到的新聞；更早的屬於回補。
+- 可信度：傳聞（is\_rumor）為 C；官方 RSS 為 A；其餘為 B（GDELT 的來源網站多半轉載通訊社稿，第一版不細分網站）。
+- surprise 第一版一律來自 LLM（surprise\_source = llm）。新聞與行事曆的比對、consensus 方法的 surprise，等共識預期有資料後再做。
 
 ## 驗證方法
 
@@ -518,6 +547,17 @@ R 為個股報酬，R\_m 為加權指數（或該股所屬產業指數）報酬�
 - 用舊算法估的 baseline 係數（2024-07 到 2026-10 共 28 版）當天估、還沒被任何判斷或回測用過，一次性刪除後重估；這是 factor\_exposures 只新增規則的唯一例外，由 migration 0004 執行（v0.13）。
 - relations 新增 evidence\_from 欄，valid\_from 維持「系統得知的日期」（v0.14）。
 - 第一版圖譜由 Claude 依公開資訊起草、全部寫入並標「待確認」，再由使用者逐條確認（v0.14）。
+- 事件抽取的輸入用標題加 RSS 摘要，不抓網頁（v0.15）。
+- 事件聚類的文字向量用本機的 fastembed（bge-small-en-v1.5），不用付費的 embedding API（v0.15）。
+- 100 則測試集由 Claude 起草標註、使用者逐則確認（v0.15）。
+- 抽取模型先用測試集比較 Opus 5.5、Sonnet 5.5、Haiku 5.5，選準確率達 85% 中最便宜的；模型是設定值，可隨時更換（v0.15）。
+
+**v0.15 修改紀錄**（2026-12-03，實作事件抽取時調整）
+
+- 「LLM 事件抽取」補上實作細節：輸入、候選實體的比對方式、輸出格式的調整（relevant、themes 帶方向、拿掉 direction\_for\_subject）、範例數、重跑與送人工、模型選擇方式、測試集與準確率的定義；新增「事件聚類與三個分數」。
+- 資料庫：新增 extractions（抽取紀錄）與 event\_entities（事件的實體與主題）；articles 新增 summary 與 embedding。
+- 新增 `seeds/agencies.csv`（國家與機構）與 `seeds/tw_aliases.csv`（台股公司英文名稱）；國際大廠的別名補上英文簡稱與執行長姓名，供候選實體比對。
+- 已決定事項：抽取的輸入、文字向量、測試集的標註方式、模型的選擇方式。
 
 **v0.14 修改紀錄**（2026-12-03，實作知識圖譜時調整）
 

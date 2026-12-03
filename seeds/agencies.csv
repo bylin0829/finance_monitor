@@ -1,0 +1,25 @@
+id,type,name,aliases,note
+US,country,美國,United States|=U.S.|=US|=USA|America|American|Washington|White House|=Trump|Trump administration,總經數據的主角
+CN,country,中國,China|Chinese|Beijing,id 不用 CHINA（那是因子代碼）
+TW,country,台灣,Taiwan|Taiwanese|Taipei,
+JP,country,日本,Japan|Japanese|Tokyo,
+KR,country,南韓,South Korea|=Korea|Korean|Seoul,
+EU,country,歐盟,European Union|=EU|Brussels|European Commission|Eurozone|euro area,
+IN,country,印度,India|Indian|New Delhi,
+RU,country,俄羅斯,Russia|Russian|Moscow|Kremlin,
+UA,country,烏克蘭,Ukraine|Ukrainian|Kyiv,
+IR,country,伊朗,Iran|Iranian|Tehran,
+IL,country,以色列,Israel|Israeli,
+FED,agency,聯準會,Federal Reserve|=Fed|=Fed's|=FOMC|Fed chair,
+US_COMMERCE,agency,美國商務部,Commerce Department|Department of Commerce|Commerce Secretary|Bureau of Industry and Security|=BIS,出口管制
+USTR,agency,美國貿易代表署,=USTR|Trade Representative,
+US_TREASURY,agency,美國財政部,Treasury Department|Department of the Treasury|=U.S. Treasury|=US Treasury|Treasury Secretary|Secretary of the Treasury,
+FTC,agency,美國聯邦貿易委員會,=FTC|Federal Trade Commission,反壟斷
+DOJ,agency,美國司法部,Justice Department|Department of Justice|=DOJ,反壟斷
+PBOC,agency,中國人民銀行,People's Bank of China|=PBOC|=PBoC,
+MOFCOM,agency,中國商務部,=MOFCOM|China's commerce ministry|Chinese commerce ministry|Ministry of Commerce,
+SAMR,agency,中國國家市場監督管理總局,=SAMR|State Administration for Market Regulation|China's market regulator,反壟斷
+BOJ,agency,日本央行,Bank of Japan|=BOJ|=BoJ,
+ECB,agency,歐洲央行,European Central Bank|=ECB,
+CBC,agency,台灣央行,Central Bank of the Republic of China|Taiwan's central bank,
+OPEC,agency,石油輸出國組織,=OPEC|=OPEC+,

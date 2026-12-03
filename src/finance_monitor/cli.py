@@ -44,29 +44,36 @@ def db_check() -> None:
 
 @app.command("universe-sync")
 def universe_sync() -> None:
-    """因子、30 家國際大廠與股票池的台股公司寫入 entities；股票池與市場指標兩份 CSV 寫入 assets。"""
+    """因子、30 家國際大廠、國家與機構、股票池的台股公司（含英文名稱）寫入 entities；
+    股票池與市場指標兩份 CSV 寫入 assets。"""
     from sqlalchemy.orm import Session
 
     from finance_monitor.db import get_engine
     from finance_monitor.factors import FACTORS, sync_factors
     from finance_monitor.universe import (
+        read_agencies,
         read_companies,
         read_market_assets,
+        read_tw_aliases,
         read_universe,
+        sync_agencies,
         sync_assets,
         sync_companies,
         sync_tw_companies,
     )
 
     tw_rows, market_rows, companies = read_universe(), read_market_assets(), read_companies()
+    agencies, tw_aliases = read_agencies(), read_tw_aliases()
     with Session(get_engine()) as session, session.begin():
         sync_factors(session)
         sync_companies(session, companies)
-        tw_rows = sync_tw_companies(session, tw_rows)
+        sync_agencies(session, agencies)
+        tw_rows = sync_tw_companies(session, tw_rows, tw_aliases)
         result = sync_assets(session, tw_rows + market_rows)
     typer.echo(
-        f"因子 {len(FACTORS)} 個；國際大廠 {len(companies)} 家；"
-        f"台股 {len(tw_rows)} 個標的、市場指標 {len(market_rows)} 個"
+        f"因子 {len(FACTORS)} 個；國際大廠 {len(companies)} 家；國家與機構 {len(agencies)} 個；"
+        f"台股 {len(tw_rows)} 個標的（{len(tw_aliases)} 家有英文名稱）、"
+        f"市場指標 {len(market_rows)} 個"
     )
     typer.echo(f"新增 {len(result.added)}、更新 {len(result.updated)}")
     if result.not_in_csv:
@@ -265,6 +272,106 @@ def news(
             typer.echo(f"{feed_id}: 失敗 {error}", err=True)
         failed = bool(summary.failed)
     if failed:
+        raise typer.Exit(1)
+
+
+def _extractor(model: str | None, effort: str | None):
+    """依設定建立 Extractor；沒有金鑰或模型時結束並說明。"""
+    import anthropic
+    from sqlalchemy.orm import Session
+
+    from finance_monitor.candidates import EntityDictionary
+    from finance_monitor.db import get_engine
+    from finance_monitor.extraction import Extractor
+
+    settings = get_settings()
+    model = model or settings.extract_model
+    if not settings.anthropic_api_key:
+        typer.echo("沒有設定 ANTHROPIC_API_KEY（.env）", err=True)
+        raise typer.Exit(1)
+    if not model:
+        typer.echo("請用 --model 指定模型，或在 .env 設定 EXTRACT_MODEL", err=True)
+        raise typer.Exit(1)
+    with Session(get_engine()) as session:
+        entities = EntityDictionary.from_db(session)
+    if not entities.ids("theme"):
+        typer.echo("entities 沒有主題：先執行 universe-sync 與 graph-sync", err=True)
+        raise typer.Exit(1)
+    client = anthropic.Anthropic(api_key=settings.anthropic_api_key)
+    return Extractor(client, model, entities, effort=effort or settings.extract_effort)
+
+
+@app.command("extract-eval")
+def extract_eval(
+    model: Annotated[
+        str, typer.Option(help="例：claude-opus-5-5、claude-sonnet-5-5、claude-haiku-5-5")
+    ],
+    effort: Annotated[
+        str | None, typer.Option(help="low／medium／high；預設用 EXTRACT_EFFORT")
+    ] = None,
+    title_only: Annotated[bool, typer.Option("--title-only", help="只給標題，不給摘要")] = False,
+    limit: Annotated[int | None, typer.Option(help="只跑前幾題（試跑用，不寫入 history）")] = None,
+    workers: Annotated[int, typer.Option(help="同時呼叫 API 的數量")] = 4,
+) -> None:
+    """用 eval/extraction_testset.csv 的標註新聞評估事件抽取的準確率（spec 里程碑 3）。"""
+    from finance_monitor.extraction_eval import (
+        check_ids,
+        load_testset,
+        previous_best,
+        report,
+        run_eval,
+        save,
+        testset_hash,
+    )
+
+    extractor = _extractor(model, effort)
+    items = load_testset()
+    problems = check_ids(items, set(extractor.entities.entities))
+    if problems:
+        typer.echo("標註用到字典沒有的 id：" + "、".join(problems), err=True)
+        raise typer.Exit(1)
+    run = run_eval(
+        extractor,
+        items[:limit] if limit else items,
+        title_only=title_only,
+        workers=workers,
+        testset=testset_hash(),
+    )
+    typer.echo(report(run))
+    if limit:
+        typer.echo("\n（--limit 試跑，不寫入 history）")
+        return
+    path, row = save(run)
+    typer.echo(f"\n逐則結果：{path}")
+    best = previous_best(run.model, run.mode, run.testset, exclude_file=row["results_file"])
+    if best:
+        diff = float(row["strict"]) - float(best["strict"])
+        typer.echo(
+            f"同一模型與模式的歷史最佳：{float(best['strict']):.1%}"
+            f"（提示 {best['prompt_version']}）；"
+            f"這次差 {diff:+.1%}" + ("  ← 準確率下降，提示不能上線" if diff < 0 else "")
+        )
+
+
+@app.command()
+def events(
+    model: Annotated[str | None, typer.Option(help="預設用 EXTRACT_MODEL")] = None,
+    limit: Annotated[int | None, typer.Option(help="最多處理幾則新聞")] = None,
+) -> None:
+    """把還沒處理的即時新聞（72 小時內）聚類並抽取成事件。"""
+    from finance_monitor.db import get_engine
+    from finance_monitor.embedding import Embedder
+    from finance_monitor.events import EventPipeline
+
+    pipeline = EventPipeline(get_engine(), _extractor(model, None), Embedder())
+    summary = pipeline.run(limit=limit)
+    typer.echo(
+        f"處理 {summary.processed} 則：新事件 {summary.events}、重複 {summary.duplicates}、"
+        f"無關 {summary.irrelevant}、不合格式 {summary.invalid}、拒答 {summary.refused}；"
+        f"輸入 {summary.input_tokens:,} tokens、輸出 {summary.output_tokens:,} tokens"
+    )
+    if summary.error:
+        typer.echo(f"中途停止：{summary.error}", err=True)
         raise typer.Exit(1)
 
 

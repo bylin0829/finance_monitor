@@ -1,29 +1,29 @@
 id,name,us_ticker,cik,aliases,note
-NVDA,NVIDIA,NVDA,0001045810,輝達,
-AMD,AMD,AMD,0000002488,超微|Advanced Micro Devices,
-AVGO,Broadcom,AVGO,0001730168,博通,
+NVDA,NVIDIA,NVDA,0001045810,輝達|Nvidia|Jensen Huang,
+AMD,AMD,AMD,0000002488,超微|Advanced Micro Devices|Lisa Su,
+AVGO,Broadcom,AVGO,0001730168,博通|Hock Tan,
 MRVL,Marvell,MRVL,0001835632,邁威爾|Marvell Technology,
-QCOM,Qualcomm,QCOM,0000804328,高通,
-INTC,Intel,INTC,0000050863,英特爾,
-MSFT,Microsoft,MSFT,0000789019,微軟,
-GOOGL,Alphabet,GOOGL,0001652044,Google|谷歌,
-AMZN,Amazon,AMZN,0001018724,亞馬遜,
-META,Meta,META,0001326801,Meta Platforms|Facebook|臉書,
-ORCL,Oracle,ORCL,0001341439,甲骨文,
-DELL,Dell,DELL,0001571996,戴爾|Dell Technologies,
-HPQ,HP Inc.,HPQ,0000047217,惠普|HP,
-SMCI,Supermicro,SMCI,0001375365,美超微|Super Micro Computer,
-AAPL,Apple,AAPL,0000320193,蘋果,
+QCOM,Qualcomm,QCOM,0000804328,高通|Snapdragon,
+INTC,Intel,INTC,0000050863,英特爾|Intel Foundry,
+MSFT,Microsoft,MSFT,0000789019,微軟|Azure|Satya Nadella,
+GOOGL,Alphabet,GOOGL,0001652044,Google|谷歌|Sundar Pichai|Google Cloud,
+AMZN,Amazon,AMZN,0001018724,亞馬遜|Amazon.com|=AWS|Amazon Web Services|Andy Jassy,
+META,Meta,META,0001326801,Meta Platforms|Facebook|臉書|Zuckerberg|Facebook parent,
+ORCL,Oracle,ORCL,0001341439,甲骨文|Larry Ellison,
+DELL,Dell,DELL,0001571996,戴爾|Dell Technologies|Michael Dell,
+HPQ,HP Inc.,HPQ,0000047217,惠普|HP|HP Inc,
+SMCI,Supermicro,SMCI,0001375365,美超微|Super Micro Computer|Super Micro,
+AAPL,Apple,AAPL,0000320193,蘋果|iPhone|Tim Cook,
 ASML,ASML,ASML,,艾司摩爾,外國私人發行人：不送 8-K，沒有財報歷史；只取 Nasdaq 的未來日期
 AMAT,Applied Materials,AMAT,0000006951,應用材料,
 GFS,GlobalFoundries,GFS,,格羅方德,外國私人發行人：不送 8-K，沒有財報歷史；只取 Nasdaq 的未來日期
-SAMSUNG,Samsung Electronics,,,三星|三星電子,沒有美國掛牌：財報日尚無來源
-SKHYNIX,SK hynix,,,SK海力士|海力士,沒有美國掛牌：財報日尚無來源
-MU,Micron,MU,0000723125,美光,
+SAMSUNG,Samsung Electronics,,,三星|三星電子|=Samsung,沒有美國掛牌：財報日尚無來源
+SKHYNIX,SK hynix,,,SK海力士|海力士|Hynix,沒有美國掛牌：財報日尚無來源
+MU,Micron,MU,0000723125,美光|Micron Technology,
 ANET,Arista Networks,ANET,0001596532,Arista,
-TSLA,Tesla,TSLA,0001318605,特斯拉,
-MAERSK,Maersk,,,馬士基|A.P. Moller-Maersk,沒有美國掛牌：財報日尚無來源
-HAPAG,Hapag-Lloyd,,,赫伯羅特,沒有美國掛牌：財報日尚無來源
+TSLA,Tesla,TSLA,0001318605,特斯拉|Elon Musk,
+MAERSK,Maersk,,,馬士基|A.P. Moller-Maersk|A.P. Moller,沒有美國掛牌：財報日尚無來源
+HAPAG,Hapag-Lloyd,,,赫伯羅特|Hapag Lloyd,沒有美國掛牌：財報日尚無來源
 NKE,Nike,NKE,0000320187,耐吉|耐克,
 ADS,Adidas,,,愛迪達|阿迪達斯,沒有美國掛牌：財報日尚無來源
 LULU,Lululemon,LULU,0001397187,,

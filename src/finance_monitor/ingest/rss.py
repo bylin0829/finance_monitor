@@ -98,7 +98,10 @@ def parse_feed(
             continue
         if feed.filter == "watchlist" and not matches(watchlist, title):
             continue
-        articles.append(RawArticle(SOURCE_PREFIX + feed.id, link, title, published, lang))
+        summary = entry.get("summary") or entry.get("description")
+        articles.append(
+            RawArticle(SOURCE_PREFIX + feed.id, link, title, published, lang, summary=summary)
+        )
     return articles
 
 

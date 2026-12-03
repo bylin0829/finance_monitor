@@ -79,6 +79,39 @@ def _rss_poll() -> None:
     poller.poll()
 
 
+def _events_poll() -> None:
+    """新聞 → 事件。沒有設定 ANTHROPIC_API_KEY 或 EXTRACT_MODEL 時不抽取
+    （避免還沒選模型就開始花錢）。"""
+    from finance_monitor.config import get_settings
+
+    settings = get_settings()
+    if not (settings.anthropic_api_key and settings.extract_model):
+        if "events_skipped" not in _pollers:
+            log.info("沒有設定 ANTHROPIC_API_KEY 或 EXTRACT_MODEL，排程不做事件抽取")
+            _pollers["events_skipped"] = True
+        return
+    if "events" not in _pollers:
+        import anthropic
+        from sqlalchemy.orm import Session
+
+        from finance_monitor.candidates import EntityDictionary
+        from finance_monitor.db import get_engine
+        from finance_monitor.embedding import Embedder
+        from finance_monitor.events import EventPipeline
+        from finance_monitor.extraction import Extractor
+
+        engine = get_engine()
+        with Session(engine) as session:
+            entities = EntityDictionary.from_db(session)
+        client = anthropic.Anthropic(api_key=settings.anthropic_api_key)
+        extractor = Extractor(
+            client, settings.extract_model, entities, effort=settings.extract_effort
+        )
+        _pollers["events"] = EventPipeline(engine, extractor, Embedder())
+    pipeline = _pollers["events"]
+    pipeline.run()
+
+
 @dataclass(frozen=True)
 class JobSpec:
     id: str
@@ -115,6 +148,8 @@ JOBS: list[JobSpec] = [
     # 延遲目標：IR／官方 RSS < 10 分鐘、GDELT < 30 分鐘（GDELT 每 15 分鐘出一檔）
     JobSpec("rss_poll", _rss_poll, IntervalTrigger(minutes=5, timezone=UTC)),
     JobSpec("gdelt_poll", _gdelt_poll, IntervalTrigger(minutes=5, timezone=UTC)),
+    # 新聞 → 事件：每 5 分鐘處理新進的新聞。實體字典在排程啟動時載入，改了字典要重啟排程
+    JobSpec("events_poll", _events_poll, IntervalTrigger(minutes=5, timezone=UTC)),
 ]
 
 

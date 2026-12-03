@@ -77,3 +77,42 @@ def test_market_assets_reject_unknown_source(tmp_path: Path):
     )
     with pytest.raises(ValueError, match="source"):
         read_market_assets(path)
+
+
+def test_checked_in_agencies_and_tw_aliases_are_valid():
+    from finance_monitor.factors import FACTOR_CODES
+    from finance_monitor.graph import read_themes
+    from finance_monitor.universe import read_agencies, read_companies, read_tw_aliases
+
+    agencies = read_agencies()
+    ids = [a.id for a in agencies]
+    assert {"US", "CN", "FED", "US_COMMERCE"} <= set(ids)
+    # id 不能和其他實體撞名（例：中國用 CN，因為 CHINA 是因子）
+    others = set(FACTOR_CODES) | {c.id for c in read_companies()} | {t.id for t in read_themes()}
+    assert not set(ids) & others
+    aliases = read_tw_aliases()
+    assert aliases["2330"][0] == "TSMC"
+    codes = {r["code"] for r in read_universe() if r["asset_type"] == "tw_stock"}
+    assert set(aliases) <= codes
+
+
+def test_sync_agencies_and_tw_aliases(fresh_engine: Engine):
+    from finance_monitor.db.models import Entity
+    from finance_monitor.universe import Agency, sync_agencies, sync_tw_companies
+
+    rows = [
+        {"id": "tw:2330", "asset_type": "tw_stock", "code": "2330", "name": "台積電",
+         "market": "TWSE", "timezone": "Asia/Taipei"},
+    ]  # fmt: skip
+    with Session(fresh_engine) as session, session.begin():
+        sync_agencies(session, [Agency("FED", "agency", "聯準會", ["Federal Reserve", "=Fed"])])
+        sync_tw_companies(session, rows)
+    with Session(fresh_engine) as session, session.begin():
+        assert session.get(Entity, "TW2330").aliases == []
+        sync_tw_companies(session, rows, {"2330": ["TSMC"]})
+    with Session(fresh_engine) as session:
+        assert session.get(Entity, "TW2330").aliases == ["TSMC"]
+        fed = session.get(Entity, "FED")
+        assert (fed.type, fed.aliases) == ("agency", ["Federal Reserve", "=Fed"])
+    with Session(fresh_engine) as session, pytest.raises(ValueError, match="9999"):
+        sync_tw_companies(session, rows, {"9999": ["X"]})

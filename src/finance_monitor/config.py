@@ -18,6 +18,10 @@ class Settings(BaseSettings):
     finmind_token: str | None = None
     # SEC EDGAR 與 BLS 要求 User-Agent 附聯絡信箱；不設定時略過這些 RSS
     contact_email: str | None = None
+    # 事件抽取（Claude API）。EXTRACT_MODEL 空白時排程不抽取：先用 extract-eval 比較模型再設定
+    anthropic_api_key: str | None = None
+    extract_model: str | None = None
+    extract_effort: str = "low"
     log_level: str = "INFO"
 
 
