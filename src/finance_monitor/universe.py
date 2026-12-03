@@ -2,6 +2,10 @@
 
 - seeds/tw_universe.csv：台股股票池與台股指數。由 scripts/build_tw_universe.py 產生，可手動修改。
 - seeds/intl_companies.csv：第一版的 30 家國際大廠，寫入 entities（type = company）。
+- seeds/tw_aliases.csv：台股公司的英文名稱，寫入 entities.aliases，事件抽取比對候選實體用。
+- seeds/agencies.csv：國家與機構（Fed、美國商務部等），寫入 entities（type = country／agency）。
+- seeds/other_companies.csv：30 家大廠以外、新聞常出現的公司（OpenAI、SoftBank 等），寫入 entities
+  （type = company）。只供事件抽取辨識主角；要產生台股影響，還要在 relations.csv 建邊。
 - seeds/market_assets.csv：因子代理指標與隔夜指標（美債、匯率、油價、VIX、
   費半、滬深 300、SCFI、ADR），source／source_code 指定從哪裡抓。
 
@@ -26,6 +30,9 @@ log = logging.getLogger(__name__)
 UNIVERSE_CSV = ROOT / "seeds" / "tw_universe.csv"
 MARKET_ASSETS_CSV = ROOT / "seeds" / "market_assets.csv"
 COMPANIES_CSV = ROOT / "seeds" / "intl_companies.csv"
+TW_ALIASES_CSV = ROOT / "seeds" / "tw_aliases.csv"
+AGENCIES_CSV = ROOT / "seeds" / "agencies.csv"
+OTHER_COMPANIES_CSV = ROOT / "seeds" / "other_companies.csv"
 ASSET_COLUMNS = ("id", "asset_type", "code", "name", "market", "timezone")
 TW_MARKETS = ("TWSE", "TPEx")
 MARKET_SOURCES = ("fred", "yahoo", "csindex", "cbc", "sse")
@@ -124,10 +131,37 @@ def tw_entity_id(code: str) -> str:
     return f"TW{code}"
 
 
-def sync_tw_companies(session: Session, rows: list[dict[str, str]]) -> list[dict[str, str]]:
+def _split_aliases(text: str) -> list[str]:
+    return [a.strip() for a in text.split("|") if a.strip()]
+
+
+def read_tw_aliases(path: Path = TW_ALIASES_CSV) -> dict[str, list[str]]:
+    """股票代號 → 英文名稱。開頭 = 的別名比對時區分大小寫（例：=UMC）。"""
+    with path.open(encoding="utf-8", newline="") as f:
+        rows = [{k: (v or "").strip() for k, v in row.items()} for row in csv.DictReader(f)]
+    result: dict[str, list[str]] = {}
+    for i, row in enumerate(rows, start=2):
+        if not row.get("code") or not row.get("aliases"):
+            raise ValueError(f"{path.name} 第 {i} 行缺少 code 或 aliases")
+        if row["code"] in result:
+            raise ValueError(f"{path.name} 第 {i} 行代號重複：{row['code']}")
+        result[row["code"]] = _split_aliases(row["aliases"])
+    return result
+
+
+def sync_tw_companies(
+    session: Session,
+    rows: list[dict[str, str]],
+    aliases: dict[str, list[str]] | None = None,
+) -> list[dict[str, str]]:
     """股票池的個股寫入 entities（type = company，tw_code = 股票代號）。名稱以 CSV 為準
-    （去掉證交所標的 *）；別名不動，由實體連結另外維護。回傳加上 entity_id 的 rows，
-    交給 sync_assets 寫入 assets.entity_id。"""
+    （去掉證交所標的 *）；有給 aliases（tw_aliases.csv）時別名也以它為準，沒列的個股別名為空。
+    回傳加上 entity_id 的 rows，交給 sync_assets 寫入 assets.entity_id。"""
+    unknown = sorted(
+        set(aliases or {}) - {r["code"] for r in rows if r["asset_type"] == "tw_stock"}
+    )
+    if unknown:
+        raise ValueError(f"tw_aliases.csv 有股票池沒有的代號：{', '.join(unknown)}")
     result = []
     for row in rows:
         if row["asset_type"] != "tw_stock":
@@ -135,7 +169,9 @@ def sync_tw_companies(session: Session, rows: list[dict[str, str]]) -> list[dict
             continue
         entity_id = tw_entity_id(row["code"])
         values = {"type": "company", "name": row["name"].replace("*", ""), "tw_code": row["code"]}
-        stmt = insert(Entity).values(id=entity_id, aliases=[], **values)
+        if aliases is not None:
+            values["aliases"] = aliases.get(row["code"], [])
+        stmt = insert(Entity).values(id=entity_id, **{"aliases": [], **values})
         session.execute(
             stmt.on_conflict_do_update(
                 index_elements=["id"], set_={k: stmt.excluded[k] for k in values}
@@ -179,6 +215,50 @@ def sync_companies(session: Session, companies: list[Company]) -> None:
     for c in companies:
         values = {"name": c.name, "aliases": c.aliases, "us_ticker": c.us_ticker}
         stmt = insert(Entity).values(id=c.id, type="company", **values)
+        session.execute(
+            stmt.on_conflict_do_update(
+                index_elements=["id"], set_={k: stmt.excluded[k] for k in values}
+            )
+        )
+
+
+@dataclass(frozen=True)
+class Agency:
+    id: str
+    type: str  # country、agency；other_companies.csv 是 company
+    name: str
+    aliases: list[str]
+
+
+def read_agencies(
+    path: Path = AGENCIES_CSV, types: tuple[str, ...] = ("country", "agency")
+) -> list[Agency]:
+    """國家與機構（或 other_companies.csv 的公司）。aliases 開頭 = 的詞比對時區分大小寫。
+    note 欄只給人看。"""
+    with path.open(encoding="utf-8", newline="") as f:
+        rows = [{k: (v or "").strip() for k, v in row.items()} for row in csv.DictReader(f)]
+    agencies, seen = [], set()
+    for i, row in enumerate(rows, start=2):
+        if not row.get("id") or not row.get("name"):
+            raise ValueError(f"{path.name} 第 {i} 行缺少 id 或 name")
+        if row["type"] not in types:
+            raise ValueError(f"{path.name} 第 {i} 行 type 必須是 {types}：{row['type']}")
+        if row["id"] in seen:
+            raise ValueError(f"{path.name} 第 {i} 行 id 重複：{row['id']}")
+        seen.add(row["id"])
+        agencies.append(Agency(row["id"], row["type"], row["name"], _split_aliases(row["aliases"])))
+    return agencies
+
+
+def read_other_companies(path: Path = OTHER_COMPANIES_CSV) -> list[Agency]:
+    return read_agencies(path, ("company",))
+
+
+def sync_agencies(session: Session, agencies: list[Agency]) -> None:
+    """寫入 entities。類型、名稱與別名以 CSV 為準；資料庫多出來的實體不動。"""
+    for a in agencies:
+        values = {"type": a.type, "name": a.name, "aliases": a.aliases}
+        stmt = insert(Entity).values(id=a.id, **values)
         session.execute(
             stmt.on_conflict_do_update(
                 index_elements=["id"], set_={k: stmt.excluded[k] for k in values}

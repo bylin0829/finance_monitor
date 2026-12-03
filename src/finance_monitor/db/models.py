@@ -20,6 +20,7 @@ from sqlalchemy import (
     ForeignKey,
     Index,
     Integer,
+    LargeBinary,
     MetaData,
     SmallInteger,
     Text,
@@ -51,6 +52,12 @@ SCENARIOS = ("above", "below")
 VERDICTS = ("agree", "disagree")
 INGEST_MODES = ("live", "backfill")
 ADJUSTMENT_KINDS = ("ex_rights", "capital_reduction", "par_value_change")
+# ok：抽出事件；irrelevant：與台股無關；
+# duplicate：和 72 小時內已處理的新聞是同一則報導，沿用它的結果；
+# invalid：重跑一次仍不合格式，送人工；refused：模型拒答
+EXTRACTION_STATUSES = ("ok", "irrelevant", "duplicate", "invalid", "refused")
+EXTRACTION_MODES = ("full", "title")
+EVENT_ENTITY_ROLES = ("subject", "related", "theme")
 
 
 def _in(column: str, values: tuple[str, ...], name: str) -> CheckConstraint:
@@ -92,6 +99,10 @@ class Article(Base):
     lang: Mapped[str | None] = mapped_column(Text)
     body_hash: Mapped[str | None] = mapped_column(Text, index=True)
     ingest_mode: Mapped[str] = mapped_column(Text, server_default="live")
+    # RSS 的摘要（純文字）；GDELT 沒有。只給事件抽取用，對外不顯示
+    summary: Mapped[str | None] = mapped_column(Text)
+    # 標題的文字向量（float32 位元組），事件聚類用；見 embedding.py
+    embedding: Mapped[bytes | None] = mapped_column(LargeBinary)
 
 
 class CalendarEvent(Base):
@@ -145,6 +156,53 @@ class EventArticle(Base):
 
     event_id: Mapped[int] = mapped_column(ForeignKey("events.id"), primary_key=True)
     article_id: Mapped[int] = mapped_column(ForeignKey("articles.id"), primary_key=True)
+
+
+class EventEntity(Base):
+    """事件的實體（spec v0.15）。role：subject 是新聞主角（公司、機構、國家），related 是新聞
+    直接提到的其他實體，theme 是事件改變的主題，direction 是主題變數的方向（以 themes.csv 的
+    positive_means 為準）。"""
+
+    __tablename__ = "event_entities"
+    __table_args__ = (
+        _in("role", EVENT_ENTITY_ROLES, "role"),
+        CheckConstraint("direction IS NULL OR direction IN (-1, 1)", name="direction_sign"),
+    )
+
+    event_id: Mapped[int] = mapped_column(ForeignKey("events.id"), primary_key=True)
+    entity_id: Mapped[str] = mapped_column(ForeignKey("entities.id"), primary_key=True)
+    role: Mapped[str] = mapped_column(Text)
+    direction: Mapped[int | None] = mapped_column(SmallInteger)
+
+
+class Extraction(Base):
+    """每則新聞的抽取紀錄（spec v0.15）：LLM 的原始輸出留存備查，也標記這則新聞已處理。
+
+    status = duplicate 的新聞沒有呼叫 LLM，duplicate_of 指向同一則報導先到的那一則；
+    event_id 是這則新聞歸入的事件（ok 與 duplicate 才可能有）。
+    """
+
+    __tablename__ = "extractions"
+    __table_args__ = (
+        _in("status", EXTRACTION_STATUSES, "status"),
+        _in("input_mode", EXTRACTION_MODES, "input_mode"),
+        UniqueConstraint("article_id", "prompt_version", name="uq_extractions_article_prompt"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    article_id: Mapped[int] = mapped_column(ForeignKey("articles.id"), index=True)
+    status: Mapped[str] = mapped_column(Text)
+    prompt_version: Mapped[str] = mapped_column(Text)
+    model: Mapped[str | None] = mapped_column(Text)
+    input_mode: Mapped[str] = mapped_column(Text)
+    output: Mapped[dict | None] = mapped_column(JSON)
+    error: Mapped[str | None] = mapped_column(Text)
+    duplicate_of: Mapped[int | None] = mapped_column(ForeignKey("articles.id"))
+    similarity: Mapped[float | None] = mapped_column(Double)
+    event_id: Mapped[int | None] = mapped_column(ForeignKey("events.id"), index=True)
+    input_tokens: Mapped[int | None] = mapped_column(Integer)
+    output_tokens: Mapped[int | None] = mapped_column(Integer)
+    created_at: Mapped[datetime] = _created_at()
 
 
 class EventFactor(Base):

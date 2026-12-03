@@ -1,0 +1,18 @@
+id,type,name,aliases,note
+OPENAI,company,OpenAI,ChatGPT|Sam Altman|Stargate,未上市；AI 資料中心資本支出
+ANTHROPIC,company,Anthropic,,未上市
+XAI,company,xAI,=xAI|=Grok,未上市
+SOFTBANK,company,SoftBank,Softbank|軟銀|Masayoshi Son,東京上市
+ARM,company,Arm,=Arm|=ARM|Arm Holdings|Arm's,軟銀持股；IP 授權
+CEREBRAS,company,Cerebras,,AI 晶片
+COREWEAVE,company,CoreWeave,=CRWV,GPU 雲端
+TENCENT,company,騰訊,Tencent,香港上市
+ALIBABA,company,阿里巴巴,Alibaba|=BABA,香港與美國上市
+HUAWEI,company,華為,Huawei|HiSilicon,未上市；美國實體清單
+SMIC,company,中芯國際,=SMIC|Semiconductor Manufacturing International,晶圓代工同業
+SPACEX,company,SpaceX,Starlink,未上市；Starlink 也是 leo_satellite 主題的別名
+CROWDSTRIKE,company,CrowdStrike,=CRWD,2024-07 全球 IT 當機事件
+LRCX,company,Lam Research,=LRCX|科林研發,半導體設備
+KLAC,company,KLA,=KLA|=KLAC|KLA Corp,半導體設備
+TEL,company,Tokyo Electron,東京威力科創,半導體設備
+CSCO,company,Cisco,=Cisco|Cisco's|=CSCO|思科,網通

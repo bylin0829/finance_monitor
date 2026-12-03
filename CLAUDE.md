@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## 專案現況
 
-設計規格在 [docs/spec.md](docs/spec.md)，是唯一的依據：實作前先讀相關章節，實作與規格不一致時，先問使用者要改哪一邊。里程碑 1（資料基礎）已完成，目前進行到里程碑 2（知識圖譜與因子 v0）。
+設計規格在 [docs/spec.md](docs/spec.md)，是唯一的依據：實作前先讀相關章節，實作與規格不一致時，先問使用者要改哪一邊。里程碑 1（資料基礎）與里程碑 2（知識圖譜與因子 v0）已完成，目前進行到里程碑 3（事件抽取）。
 
 只在 Windows 本機執行，不用 Docker。技術選型：Python 3.12（uv 管理）+ APScheduler 做擷取與排程；SQLite（WAL 模式，檔案在 `data/`，不需要安裝資料庫服務；不要引入需要編譯的擴充）；SQLAlchemy 2 + Alembic；Claude API 做事件抽取；FastAPI 後端；Next.js 前端（尚未建立）。第一次安裝見 [docs/setup-windows.md](docs/setup-windows.md)。
 
@@ -26,6 +26,8 @@ uv run finance-monitor calendar                       # 同步經濟行事曆排
 uv run finance-monitor earnings                       # 同步 30 家國際大廠財報日（EDGAR 8-K 歷史＋Nasdaq 未來 60 天；歷史需要 CONTACT_EMAIL）
 uv run finance-monitor index-weights                  # 期交所加權指數權重（只有最新一天，排程每天累積）
 uv run finance-monitor exposures                      # 估計因子敏感度與照抄隔夜基準係數（每月一版，補齊還沒估過的月份；約 10 秒）
+uv run finance-monitor extract-eval --model claude-haiku-5-5   # 用 100 則標註新聞評估事件抽取（--title-only 只給標題；需要 ANTHROPIC_API_KEY）
+uv run finance-monitor events                         # 72 小時內還沒處理的新聞 → 聚類與抽取成事件（模型用 EXTRACT_MODEL 或 --model）
 uv run finance-monitor scheduler   # 啟動排程
 
 uv run pytest                                          # 全部測試；資料庫測試自動用暫存目錄的 SQLite 檔
@@ -59,6 +61,14 @@ uv run alembic revision --autogenerate -m "說明"        # 改 models.py 後產
 - `src/finance_monitor/exposures.py`：因子敏感度（factor_exposures，model = factor）。ρ、β 以因子方向為準（RISK 已對 VIX 取負號），不是以 regressor_id 指標為準。對齊用指標水準相減，美國時段因子取「日期早於 t」的最後一筆。只存 |t| ≥ 2；每月最後一個台股交易日一版，月底過 10 天才估；回測只能用 window_end + 10 天早於事件的版本，一律經過 `exposures_as_of`。
 - `src/finance_monitor/abnormal.py`：異常報酬（上市對「扣除自身的加權指數」、上櫃對櫃買指數，β 用 t 之前 120 天），基準係數與之後的回測都經過 `load_abnormal_returns`。權重來自 `index_weights`（`ingest/index_weights.py` 抓期交所），沒有快照的日子依股價與指數漲跌推算。
 - `src/finance_monitor/baseline.py`：「照抄隔夜」基準係數，費半、那斯達克 100 與個股本身的 ADR 對異常報酬（model = baseline，門檻與已反映程度用這組）和原始報酬（baseline_raw，只在回測報告對照）各迴歸一次。不論 t 值都存；`predict` 只用 |t| 最大的那一個指標。版本規則同因子，但要多 120 天歷史，第一版是 2024-07。
+- 事件抽取（spec「LLM 事件抽取」v0.15）：
+  - `candidates.py`：候選實體＝名稱或別名出現在標題、摘要裡的公司、國家、機構（`=` 開頭的別名區分大小寫）。別名來源：`seeds/intl_companies.csv`、`seeds/tw_aliases.csv`（台股英文名稱）、`seeds/agencies.csv`（國家與機構，中國是 CN）、`seeds/other_companies.csv`（30 家以外的常見公司；其中 10 家在 relations.csv 有起草的邊，其餘只用來辨識主角），都經 `universe-sync` 寫入 entities。主題與因子不比對，完整清單在提示裡。
+  - `extraction_prompt.py`：規則、範例與 JSON schema。改這個檔（或 themes.csv）會改變 `prompt_version`，之後一定要重跑 `extract-eval` 和歷史最佳比較，下降就不能上線。`test_examples_follow_the_rules` 檢查範例本身合規。
+  - `extraction.py`：呼叫 Claude API（structured outputs、系統提示快取、Opus／Sonnet 開 server-side fallback），`validate` 檢查規則；不合規則重跑一次，再失敗 invalid。測試用假的 client（`client.beta.messages.create`）。
+  - `events.py`：新聞 → 事件。72 小時內相似度 ≥ 0.86 的視為同一報導（duplicate，不呼叫 LLM）；新穎度、可信度規則在檔頭。每則新聞在 `extractions` 留一筆，沒有紀錄的才是「待處理」。API 錯誤時整輪停下、下一輪續做。
+  - `embedding.py`：fastembed 的 bge-small-en-v1.5，模型下載到 `data/models/`；測試用假的 embedder，不下載。
+  - `extraction_eval.py`、`eval/extraction_testset.csv`：測試集與評分（「完全正確」的定義在檔頭）。結果寫到 `eval/results/`，`history.csv` 依 testset 雜湊區分版本。測試集標註由 Claude 起草，status 欄「待確認」的要使用者確認。
+  - 排程的 `events_poll` 只有在 `.env` 設了 `ANTHROPIC_API_KEY` 與 `EXTRACT_MODEL` 才會抽取。
 - `src/finance_monitor/ingest/tw_sources.py`：證交所與櫃買中心的介面與解析。欄位一律依名稱取值（兩個交易所都改過欄位）。證交所限速每 3 秒一個請求，不要調快，否則會被暫時封鎖 IP。
 - `src/finance_monitor/ingest/tw_prices.py`：行情寫入、斷點續抓與 adj_close。adj_close 由 `price_adjustments`（交易所公告的參考價）往回調整算出，只能用來算報酬；還原後單日漲跌超過 11% 會警告，通常是漏了價格調整。
 - 測試：`tests/conftest.py` 的 `migrated_engine` 在 pytest 暫存目錄建新的 SQLite 檔並升級到最新 migration，不會碰到正式資料庫；`fresh_engine` 每個測試各給一個全新的資料庫。擷取的測試用假的來源，不連網。

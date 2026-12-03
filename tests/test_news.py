@@ -18,15 +18,18 @@ from finance_monitor.ingest.gdelt import (
 )
 from finance_monitor.ingest.http import NotFoundError
 from finance_monitor.ingest.news import (
+    SUMMARY_MAX_CHARS,
     RawArticle,
     WatchItem,
-    _compile,
     body_hash,
     canonical_url,
+    clean_summary,
+    compile_terms,
     matches,
     normalize_title,
     read_watchlist,
     store_articles,
+    strip_site_suffix,
 )
 from finance_monitor.ingest.rss import Feed, parse_feed, read_feeds
 
@@ -34,7 +37,7 @@ NOW = datetime(2026, 12, 2, 9, 0, tzinfo=UTC)
 
 
 def _watch(id_: str, terms: str, exclude: str = "") -> WatchItem:
-    return WatchItem(id_, "company", _compile(terms), _compile(exclude))
+    return WatchItem(id_, "company", compile_terms(terms), compile_terms(exclude))
 
 
 WATCH = [
@@ -201,6 +204,7 @@ def test_gdelt_poller_catches_up_and_resumes(fresh_engine: Engine):
 RSS = b"""<?xml version="1.0"?>
 <rss version="2.0"><channel><title>IR</title><language>en-us</language>
 <item><title>NVIDIA Announces Results</title><link>https://ir.example.com/1</link>
+<description>&lt;p&gt;Revenue &lt;b&gt;$57B&lt;/b&gt;&amp;nbsp;up 62%&lt;/p&gt;</description>
 <pubDate>Tue, 01 Dec 2026 21:20:00 GMT</pubDate></item>
 <item><title>Old news</title><link>https://ir.example.com/0</link>
 <pubDate>Mon, 02 Nov 2026 21:20:00 GMT</pubDate></item>
@@ -223,6 +227,28 @@ def test_parse_rss_skips_items_older_than_a_week():
     assert articles[0].published_at == datetime(2026, 12, 1, 21, 20, tzinfo=UTC)
     assert articles[0].source == "rss/nvda_ir" and articles[0].lang == "en"
     assert articles[1].published_at is None
+    assert clean_summary(articles[0].summary) == "Revenue $57B up 62%"
+    assert articles[1].summary is None
+
+
+def test_clean_summary_truncates_long_text():
+    assert clean_summary(None) is None and clean_summary("<p> </p>") is None
+    text = clean_summary("word " * 1000)
+    assert len(text) <= SUMMARY_MAX_CHARS + 2 and text.endswith(" …")
+
+
+def test_store_articles_keeps_summary(fresh_engine: Engine):
+    article = RawArticle("rss/x", "https://x.example/1", "Title", None, "en", "<b>Body</b> text")
+    with Session(fresh_engine) as session, session.begin():
+        store_articles(session, [article], first_seen_at=NOW)
+    with Session(fresh_engine) as session:
+        assert session.scalar(select(Article.summary)) == "Body text"
+
+
+def test_strip_site_suffix_keeps_case():
+    assert strip_site_suffix("Nvidia chips found at firms | Northwest Arkansas News") == (
+        "Nvidia chips found at firms"
+    )
 
 
 def test_parse_atom_with_watchlist_filter():

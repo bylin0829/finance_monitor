@@ -5,9 +5,12 @@ description = "國際新聞 → 台股個股影響分析"
 requires-python = ">=3.12"
 dependencies = [
     "alembic>=1.20.1",
+    "anthropic>=2.16.0",
     "apscheduler>=3.10,<4",
+    "fastembed>=0.9.1",
     "feedparser>=6.0.14",
     "httpx>=0.29.0",
+    "numpy>=2.5.5",
     "pydantic-settings>=2.16.3",
     "sqlalchemy>=2.0",
     "typer>=0.29.3",

@@ -75,6 +75,24 @@ uv run finance-monitor graph-sync      # seeds/themes.csv 與 seeds/relations.cs
 
 改過兩份 CSV 後重跑 `graph-sync`。同步只新增與關閉邊，不會覆蓋：改過內容的邊會關閉舊的、另新增一筆，所以重跑沒有副作用。第一版的邊是起草的，source_note 標「待確認」，確認後改 CSV 的 verified_at 與 source_note 再同步。
 
+## 7. 事件抽取
+
+事件抽取用 Claude API。到 https://console.anthropic.com/ 建立 API 金鑰，在 `.env` 設定 `ANTHROPIC_API_KEY=金鑰`。
+
+```powershell
+uv run finance-monitor universe-sync   # 國家與機構、台股公司的英文名稱寫入 entities（候選實體比對用）
+uv run finance-monitor graph-sync      # 主題要先在 entities 裡
+uv run finance-monitor extract-eval --model claude-haiku-5-5 --limit 5   # 試跑 5 題
+uv run finance-monitor extract-eval --model claude-haiku-5-5             # 100 題測試集
+uv run finance-monitor extract-eval --model claude-haiku-5-5 --title-only
+```
+
+`extract-eval` 用 `eval/extraction_testset.csv` 的 100 則標註新聞量測準確率（目標 ≥ 85%），逐則結果與摘要存在 `eval/results/`。測試集的標註是 Claude 起草的，請逐則檢查，正確的把 status 改成「已確認」、錯的直接改標註；全部確認前，準確率只能當參考。
+
+依 Opus 5.5、Sonnet 5.5、Haiku 5.5 的結果選定模型後，在 `.env` 設定 `EXTRACT_MODEL=模型名稱`，排程才會每 5 分鐘把新進的新聞抽取成事件；也可以手動執行 `uv run finance-monitor events`。沒設定 `EXTRACT_MODEL` 時排程不抽取，不會花費 API 費用。
+
+事件聚類用本機的文字向量模型（約 70MB），第一次執行時自動下載到 `data/models/`。
+
 ## 備份
 
 先停掉排程與網站，再複製 `data/` 整個資料夾。執行中複製可能拿到不完整的檔案；需要在執行中備份時，用：

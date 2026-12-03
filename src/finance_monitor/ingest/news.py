@@ -45,6 +45,7 @@ class RawArticle:
     title: str
     published_at: datetime | None
     lang: str | None
+    summary: str | None = None  # RSS 的摘要（純文字）；GDELT 沒有
 
 
 # ---------- 網址與標題 ----------
@@ -61,12 +62,31 @@ def clean_title(title: str) -> str:
     return re.sub(r"\s+", " ", html.unescape(title)).strip()
 
 
-def normalize_title(title: str) -> str:
-    """去掉站名後綴、標點與大小寫差異，用來判斷是不是同一篇稿。"""
+def strip_site_suffix(title: str) -> str:
+    """去掉標題尾端的站名（例：「... | The Arkansas Democrat-Gazette」），保留大小寫。"""
     t = clean_title(title)
     while (shorter := TITLE_SITE_SUFFIX.sub("", t)) != t and len(shorter) >= 20:
         t = shorter
-    t = re.sub(r"[^\w\s]", " ", t.lower())
+    return t
+
+
+SUMMARY_MAX_CHARS = 4000  # 央行新聞稿的決議常在 2000 字之後
+HTML_TAG = re.compile(r"<[^>]+>")
+
+
+def clean_summary(summary: str | None) -> str | None:
+    """RSS 摘要常是 HTML：去掉標籤、還原實體、合併空白，過長的截斷。"""
+    if not summary:
+        return None
+    text = re.sub(r"\s+", " ", html.unescape(HTML_TAG.sub(" ", summary))).strip()
+    if len(text) > SUMMARY_MAX_CHARS:
+        text = text[:SUMMARY_MAX_CHARS].rsplit(" ", 1)[0] + " …"
+    return text or None
+
+
+def normalize_title(title: str) -> str:
+    """去掉站名後綴、標點與大小寫差異，用來判斷是不是同一篇稿。"""
+    t = re.sub(r"[^\w\s]", " ", strip_site_suffix(title).lower())
     return re.sub(r"\s+", " ", t).strip()
 
 
@@ -85,7 +105,7 @@ class WatchItem:
     exclude: re.Pattern[str] | None
 
 
-def _compile(terms: str) -> re.Pattern[str] | None:
+def compile_terms(terms: str) -> re.Pattern[str] | None:
     """以 | 分隔的詞，比對整個詞。開頭加 = 的詞區分大小寫（例：=Meta 不會比對到 meta-analysis）。"""
     parts = []
     for raw in (t.strip() for t in terms.split("|")):
@@ -110,10 +130,12 @@ def read_watchlist(path: Path = WATCHLIST_CSV) -> list[WatchItem]:
         if row["id"] in seen:
             raise ValueError(f"{path.name} 第 {i} 行 id 重複：{row['id']}")
         seen.add(row["id"])
-        pattern = _compile(row["terms"])
+        pattern = compile_terms(row["terms"])
         if pattern is None:
             raise ValueError(f"{path.name} 第 {i} 行 terms 是空的")
-        items.append(WatchItem(row["id"], row["kind"], pattern, _compile(row.get("exclude") or "")))
+        items.append(
+            WatchItem(row["id"], row["kind"], pattern, compile_terms(row.get("exclude") or ""))
+        )
     return items
 
 
@@ -174,6 +196,7 @@ def store_articles(
                 "lang": a.lang,
                 "body_hash": h,
                 "ingest_mode": ingest_mode,
+                "summary": clean_summary(a.summary),
             }
         )
     if rows:

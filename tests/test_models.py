@@ -10,6 +10,8 @@ SPEC_TABLES = {
     "events",
     "event_articles",
     "event_factors",
+    "event_entities",
+    "extractions",
     "entities",
     "relations",
     "assets",
