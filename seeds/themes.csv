@@ -1,0 +1,21 @@
+id,name,positive_means,aliases,note
+ai_server,AI 伺服器,AI 伺服器需求或出貨增加,AI server|AI servers|GB200|GB300|HGX|AI rack,
+cloud_capex,雲端資本支出,雲端業者資本支出增加,capex|capital expenditure|capital spending|hyperscaler|data center spending,
+hbm,HBM,HBM 需求增加或供給吃緊,HBM|high-bandwidth memory|HBM3E|HBM4,HBM 排擠一般 DRAM 產能
+advanced_packaging,高階封裝,CoWoS 等高階封裝需求或產能增加,CoWoS|advanced packaging|SoIC|chip packaging,
+memory_price,記憶體報價,DRAM 或 NAND 報價上漲,DRAM prices|NAND prices|memory prices|memory chip prices|contract prices,COMM 事件
+panel_price,面板報價,面板報價上漲,panel prices|LCD prices|TV panel prices|display panel,COMM 事件
+chip_export_control,晶片出口管制,美國對中國的晶片或設備出口管制加嚴,export controls|export curbs|chip curbs|Entity List|BIS rule,放寬時 surprise 為負
+cross_strait,兩岸情勢,兩岸緊張升高,Taiwan Strait|cross-strait|PLA drills|blockade of Taiwan,整體市場的影響由 RISK 因子與大盤反映；這裡只建受惠或特別受損的個股
+red_sea,紅海航道,紅海航道受阻加劇,Red Sea|Houthi|Suez Canal|Bab el-Mandeb,恢復通行時 surprise 為負
+container_freight,貨櫃運價,貨櫃運價上漲,container rates|freight rates|SCFI|Drewry|WCI,FREIGHT 因子累積滿 52 週前，運價先走這個主題
+ev,電動車,電動車需求或銷量增加,electric vehicle|electric vehicles|EV sales|EV demand,
+us_tariff,美國關稅,美國提高進口關稅,tariff|tariffs|Section 301|Section 232|reciprocal tariff,調降或豁免時 surprise 為負
+power_grid,電力設備,電網與資料中心電力設備需求增加,power grid|transformers|grid investment|utility capex,
+mlcc_price,被動元件報價,MLCC 等被動元件報價上漲,MLCC|passive components|capacitor prices,
+smartphone,智慧型手機,智慧型手機需求或出貨增加,smartphone shipments|smartphone sales|iPhone sales|handset demand,
+pc_demand,PC 需求,PC 與筆電需求或出貨增加,PC shipments|notebook shipments|laptop demand|PC market,
+leo_satellite,低軌衛星,低軌衛星建置或終端需求增加,low-earth orbit|LEO satellite|Starlink|Project Kuiper,
+silicon_photonics,矽光子,矽光子與共同封裝光學需求增加,silicon photonics|co-packaged optics|CPO|optical interconnect,
+fab_construction,晶圓廠擴產,晶圓廠新建或擴產增加,fab construction|new fab|chip plant|wafer fab expansion,
+ai_asic,AI ASIC,雲端業者自研 AI 晶片需求增加,custom ASIC|custom AI chip|Trainium|TPU|in-house AI chip,

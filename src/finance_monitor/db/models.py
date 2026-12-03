@@ -176,7 +176,12 @@ class Entity(Base):
 
 
 class Relation(Base):
-    """知識圖譜的邊。修改時不覆蓋：舊邊填 valid_to，另新增一筆。"""
+    """知識圖譜的邊。修改時不覆蓋：舊邊填 valid_to，另新增一筆。
+
+    valid_from 是系統得知這條關係的日期（還原 graph_as_of 用）；evidence_from 是公開資料
+    最早可查到這條關係的日期，回測的對照組只用 evidence_from 早於事件的邊（spec v0.14）。
+    role 是畫面上 path_explain 括號裡的簡短說明（例：AI 伺服器組裝）。
+    """
 
     __tablename__ = "relations"
     __table_args__ = (
@@ -199,6 +204,8 @@ class Relation(Base):
     valid_from: Mapped[date] = mapped_column(Date)
     valid_to: Mapped[date | None] = mapped_column(Date)
     created_at: Mapped[datetime] = _created_at()
+    evidence_from: Mapped[date | None] = mapped_column(Date)
+    role: Mapped[str | None] = mapped_column(Text)
 
 
 # ---------- 標的與行情 ----------

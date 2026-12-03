@@ -44,7 +44,7 @@ def db_check() -> None:
 
 @app.command("universe-sync")
 def universe_sync() -> None:
-    """因子與 30 家國際大廠寫入 entities；台股股票池與市場指標兩份 CSV 寫入 assets。"""
+    """因子、30 家國際大廠與股票池的台股公司寫入 entities；股票池與市場指標兩份 CSV 寫入 assets。"""
     from sqlalchemy.orm import Session
 
     from finance_monitor.db import get_engine
@@ -55,12 +55,14 @@ def universe_sync() -> None:
         read_universe,
         sync_assets,
         sync_companies,
+        sync_tw_companies,
     )
 
     tw_rows, market_rows, companies = read_universe(), read_market_assets(), read_companies()
     with Session(get_engine()) as session, session.begin():
         sync_factors(session)
         sync_companies(session, companies)
+        tw_rows = sync_tw_companies(session, tw_rows)
         result = sync_assets(session, tw_rows + market_rows)
     typer.echo(
         f"因子 {len(FACTORS)} 個；國際大廠 {len(companies)} 家；"
@@ -173,6 +175,36 @@ def earnings() -> None:
         typer.echo(f"{code}: 新增 {n}、刪除 {summary.removed[code]}")
     for code, reason in summary.skipped.items():
         typer.echo(f"{code}: 略過（{reason}）", err=True)
+
+
+@app.command("graph-sync")
+def graph_sync() -> None:
+    """主題與關係表（seeds/themes.csv、seeds/relations.csv）同步到知識圖譜。先跑 universe-sync。"""
+    from sqlalchemy.orm import Session
+
+    from finance_monitor.clock import taipei_today
+    from finance_monitor.db import get_engine
+    from finance_monitor.graph import (
+        graph_inputs,
+        read_relations,
+        read_themes,
+        sync_relations,
+        sync_themes,
+    )
+
+    themes = read_themes()
+    with Session(get_engine()) as session, session.begin():
+        sync_themes(session, themes)
+        companies, theme_ids, tw_names = graph_inputs(session)
+        if not tw_names or not companies:
+            raise typer.BadParameter("資料庫還沒有台股公司或國際大廠實體，先執行 universe-sync")
+        edges = read_relations(companies=companies, themes=theme_ids, tw_names=tw_names)
+        result = sync_relations(session, edges, taipei_today())
+    typer.echo(f"主題 {len(themes)} 個；關係 {len(edges)} 條")
+    typer.echo(
+        f"新增 {len(result.added)}、修改 {len(result.changed)}（舊邊填 valid_to 後新增）、"
+        f"移除 {len(result.closed)}（填 valid_to）"
+    )
 
 
 @app.command("index-weights")
