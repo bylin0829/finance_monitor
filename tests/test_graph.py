@@ -22,6 +22,7 @@ from finance_monitor.graph import (
 )
 from finance_monitor.universe import (
     read_companies,
+    read_other_companies,
     read_universe,
     sync_assets,
     sync_companies,
@@ -31,7 +32,7 @@ from finance_monitor.universe import (
 
 
 def _checked_in_inputs() -> tuple[set[str], set[str], dict[str, str]]:
-    companies = {c.id for c in read_companies()}
+    companies = {c.id for c in read_companies()} | {c.id for c in read_other_companies()}
     themes = {t.id for t in read_themes()}
     tw_names = {
         tw_entity_id(r["code"]): r["name"].replace("*", "")
@@ -45,7 +46,7 @@ def test_checked_in_graph_is_valid():
     companies, themes, tw_names = _checked_in_inputs()
     edges = read_relations(companies=companies, themes=themes, tw_names=tw_names)
     assert len(edges) >= 200  # spec：約 200 條邊
-    assert companies <= {e.from_id for e in edges}  # 30 家大廠都有邊
+    assert {c.id for c in read_companies()} <= {e.from_id for e in edges}  # 30 家大廠都有邊
     assert themes <= {e.from_id for e in edges}
     # spec 指定要建的主題
     assert {
