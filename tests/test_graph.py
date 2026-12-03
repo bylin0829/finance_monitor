@@ -198,8 +198,13 @@ def test_graph_paths_follow_rules_time_and_evidence(fresh_engine: Engine):
         # 圖譜建立之前的事件：系統當時還不知道這些邊
         assert graph_paths(session, ["NVDA"], "EARN", date(2025, 6, 1)) == []
         # 對照組改看 evidence_from
-        old = graph_paths(session, ["NVDA", "MU"], "EARN", date(2025, 6, 1), by_evidence=True)
+        old = graph_paths(session, ["NVDA", "MU"], "EARN", date(2025, 6, 1), mode="evidence")
         assert [p.asset_id for p in old] == ["tw:2382"]  # MU 的邊沒有 evidence_from
+        # 回測用現行圖譜：不管 valid_from
+        current = graph_paths(session, ["NVDA", "MU"], "EARN", date(2025, 6, 1), mode="current")
+        assert [p.asset_id for p in current] == ["tw:2382", "tw:2408"]
+        with pytest.raises(ValueError, match="圖譜模式"):
+            graph_paths(session, ["NVDA"], "EARN", date(2025, 6, 1), mode="today")
 
         now = date(2026, 12, 10)
         (nvda,) = graph_paths(session, ["NVDA"], "ORDER", now)

@@ -66,6 +66,8 @@ DIRECTION_RULES = {
     relation: dict(zip(EVENT_TYPES, row, strict=True)) for relation, row in _RULE_ROWS.items()
 }
 
+GRAPH_MODES = ("as_of", "current", "evidence")
+
 RELATION_FIELDS = (
     "direction",
     "weight",
@@ -288,17 +290,24 @@ def graph_paths(
     event_type: str,
     as_of: date,
     *,
-    by_evidence: bool = False,
+    mode: str = "as_of",
 ) -> list[GraphPath]:
     """事件實體（國際大廠、主題或台股公司）走一層到台股的所有路徑。
 
-    as_of 時點的圖譜：預設用 valid_from／valid_to（系統當時知道的邊）。by_evidence 時改用
-    目前有效、且 evidence_from 不晚於 as_of 的邊（回測對照組）。
+    mode 決定用哪一版圖譜（GRAPH_MODES）：
+    - as_of：as_of 當天有效的邊（valid_from／valid_to，系統當時知道的），上線判斷用。
+    - current：目前有效的邊，不管 valid_from。回測用：第一版圖譜是現在才建的，回補的歷史事件
+      用 as_of 會一條邊都沒有（spec「避免自欺的規則」：命中率可能偏高）。
+    - evidence：目前有效、且 evidence_from 不晚於 as_of 的邊（回測對照組）。
     """
     if event_type not in EVENT_TYPES:
         raise ValueError(f"事件類型不合法：{event_type}")
+    if mode not in GRAPH_MODES:
+        raise ValueError(f"圖譜模式不合法：{mode}")
     stmt = select(Relation).where(Relation.from_id.in_(subject_ids))
-    if by_evidence:
+    if mode == "current":
+        stmt = stmt.where(Relation.valid_to.is_(None))
+    elif mode == "evidence":
         stmt = stmt.where(Relation.valid_to.is_(None), Relation.evidence_from <= as_of)
     else:
         stmt = stmt.where(

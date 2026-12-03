@@ -2,7 +2,7 @@
 
 import io
 import zipfile
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 
 import pytest
 from sqlalchemy import Engine, func, select
@@ -11,12 +11,14 @@ from sqlalchemy.orm import Session
 from finance_monitor.db.models import Article
 from finance_monitor.ingest.gdelt import (
     SLOT,
+    GdeltBackfill,
     GdeltPoller,
+    day_slots,
     parse_gkg,
     parse_lastupdate,
     slot_url,
 )
-from finance_monitor.ingest.http import NotFoundError
+from finance_monitor.ingest.http import FetchError, NotFoundError
 from finance_monitor.ingest.news import (
     SUMMARY_MAX_CHARS,
     RawArticle,
@@ -306,3 +308,67 @@ def test_rss_poller_skips_contact_feeds_without_email(fresh_engine: Engine):
     summary = poller.poll()
     # 測試的 RSS 有一則超過 7 天，所以只寫入 2 則；日期依實際時間判斷，這裡只檢查有寫入
     assert summary.added["ir"] >= 1 and not summary.failed
+
+
+# ---------- 回補 ----------
+
+
+def test_store_articles_backfill_uses_published_time(fresh_engine: Engine):
+    t0 = datetime(2025, 3, 1, 12, 0, tzinfo=UTC)
+    with Session(fresh_engine) as session, session.begin():
+        # 之後才有的即時新聞（同標題）不會擋掉更早的回補新聞
+        store_articles(session, [_raw("https://live.com/1", "Nvidia beats")], first_seen_at=NOW)
+        batch = [
+            RawArticle("gdelt/b.com", "https://b.com/2", "Nvidia beats", t0 + SLOT, "en"),
+            RawArticle("gdelt/a.com", "https://a.com/1", "Nvidia beats", t0, "en"),  # 較早
+            RawArticle("gdelt/c.com", "https://c.com/3", "No time", None, "en"),
+        ]
+        assert store_articles(session, batch, first_seen_at=None, ingest_mode="backfill") == 1
+    with Session(fresh_engine) as session:
+        row = session.scalar(select(Article).where(Article.ingest_mode == "backfill"))
+        assert (row.url, row.first_seen_at) == ("https://a.com/1", t0)
+
+
+class FakeArchive:
+    """GDELT 歷史檔：每個時段一則；missing 回 404，broken 下載失敗。"""
+
+    def __init__(self, missing=frozenset(), broken=frozenset()):
+        self.missing, self.broken = set(missing), set(broken)
+        self.fetched: list[datetime] = []
+
+    def slot(self, slot: datetime) -> bytes:
+        self.fetched.append(slot)
+        if slot in self.missing:
+            raise NotFoundError("404")
+        if slot in self.broken:
+            raise FetchError("timeout")
+        stamp = slot.strftime("%Y%m%d%H%M%S")
+        return _gkg_zip(_gkg_line(stamp, f"https://a.com/{stamp}", f"Nvidia update {stamp}"))
+
+
+@pytest.mark.db
+def test_gdelt_backfill_resumes_by_day(fresh_engine: Engine, tmp_path):
+    d1, d2 = date(2025, 3, 1), date(2025, 3, 2)
+    broken = datetime(2025, 3, 2, 5, 0, tzinfo=UTC)
+    archive = FakeArchive(missing={datetime(2025, 3, 1, tzinfo=UTC)}, broken={broken})
+    state = tmp_path / "done.txt"
+    backfill = GdeltBackfill(
+        fresh_engine, workers=3, source_factory=lambda: archive, watchlist=WATCH, state_path=state
+    )
+    summary = backfill.run(d1, d2 + timedelta(days=1))
+    assert (summary.days, summary.articles, summary.missing) == (1, 95 + 95, 1)
+    assert summary.failed_days == [d2]
+    assert backfill.done_days() == {d1}
+    assert len(day_slots(d1)) == 96
+
+    # 重跑：跳過完成的那天，失敗的那天整天重抓，已寫入的不重複
+    archive.broken.clear()
+    archive.fetched.clear()
+    again = backfill.run(d1, d2 + timedelta(days=1))
+    assert (again.skipped, again.days, again.articles) == (1, 1, 1)
+    assert min(archive.fetched) >= datetime(2025, 3, 2, tzinfo=UTC)
+    assert backfill.done_days() == {d1, d2}
+    with Session(fresh_engine) as session:
+        rows = session.execute(select(Article.ingest_mode, Article.first_seen_at)).all()
+    assert len(rows) == 191 and {m for m, _ in rows} == {"backfill"}
+    assert min(t for _, t in rows) == datetime(2025, 3, 1, 0, 15, tzinfo=UTC)

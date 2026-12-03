@@ -7,6 +7,8 @@
 
 時間：first_seen_at 一律是系統實際看到的時間（UTC），判斷與回測只能用這個時間點以前的資料；
 published_at 是來源給的時間（GDELT 收錄時間、RSS 的 pubDate），只供參考。
+例外是回補的新聞（ingest_mode = backfill）：系統當時還沒在跑，first_seen_at 用 GDELT 收錄時間
+（spec「歷史新聞」）。
 """
 
 import csv
@@ -155,44 +157,52 @@ def store_articles(
     session: Session,
     articles: list[RawArticle],
     *,
-    first_seen_at: datetime,
+    first_seen_at: datetime | None,
     ingest_mode: str = "live",
 ) -> int:
-    """去重後寫入，回傳新增筆數。同一批裡重複的也只留第一則。"""
-    candidates: dict[str, tuple[RawArticle, str]] = {}
+    """去重後寫入，回傳新增筆數。同一批裡重複的也只留第一則（依時間先後）。
+
+    first_seen_at 為 None 時（回補）每則用自己的 published_at，沒有 published_at 的不寫入。
+    標題去重只比 DEDUP_WINDOW 內「更早」的新聞，回補時不會被之後的即時新聞擋掉。
+    """
+    candidates: dict[str, tuple[RawArticle, str, datetime]] = {}
     for a in articles:
         title = clean_title(a.title)
-        if not title:
+        seen_at = first_seen_at or a.published_at
+        if not title or seen_at is None:
             continue
         url = canonical_url(a.url)
         if url not in candidates:
-            candidates[url] = (a, body_hash(title))
+            candidates[url] = (a, body_hash(title), seen_at)
     if not candidates:
         return 0
 
-    hashes = {h for _, h in candidates.values()}
-    seen_hashes = set(
-        session.scalars(
-            select(Article.body_hash).where(
-                Article.body_hash.in_(hashes),
-                Article.first_seen_at >= first_seen_at - DEDUP_WINDOW,
-            )
+    times = [t for _, _, t in candidates.values()]
+    earlier: dict[str, list[datetime]] = {}
+    for h, seen in session.execute(
+        select(Article.body_hash, Article.first_seen_at).where(
+            Article.body_hash.in_({h for _, h, _ in candidates.values()}),
+            Article.first_seen_at >= min(times) - DEDUP_WINDOW,
+            Article.first_seen_at <= max(times),
         )
-    )
+    ):
+        earlier.setdefault(h, []).append(seen)
     known_urls = set(session.scalars(select(Article.url).where(Article.url.in_(candidates))))
 
     rows = []
-    for url, (a, h) in candidates.items():
-        if url in known_urls or h in seen_hashes:
+    for url, (a, h, seen_at) in sorted(candidates.items(), key=lambda kv: kv[1][2]):
+        if url in known_urls or any(
+            seen_at - DEDUP_WINDOW <= t <= seen_at for t in earlier.get(h, [])
+        ):
             continue
-        seen_hashes.add(h)
+        earlier.setdefault(h, []).append(seen_at)
         rows.append(
             {
                 "source": a.source,
                 "url": url,
                 "title": clean_title(a.title),
                 "published_at": a.published_at,
-                "first_seen_at": first_seen_at,
+                "first_seen_at": seen_at,
                 "lang": a.lang,
                 "body_hash": h,
                 "ingest_mode": ingest_mode,

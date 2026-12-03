@@ -203,10 +203,14 @@ def predict(
     """as_of 當時的「照抄隔夜」基準預測。changes 是各隔夜指標前一個美國交易日的對數報酬
     （回測用收盤價，上線用 overnight_snapshots）。沒有變動資料的指標不列入選擇；
     那一版沒有這檔個股的係數時回傳 None。"""
-    coefs = [
-        e for e in exposures_as_of(session, asset_id, model, as_of) if e.regressor_id in changes
-    ]
-    chosen = pick_regressor(coefs)
+    return predict_from(exposures_as_of(session, asset_id, model, as_of), changes)
+
+
+def predict_from(
+    coefs: list[FactorExposure], changes: dict[str, float]
+) -> BaselinePrediction | None:
+    """predict 的計算部分：coefs 是同一版、同一檔個股的係數（回測一次載入整版時用）。"""
+    chosen = pick_regressor([e for e in coefs if e.regressor_id in changes])
     if chosen is None:
         return None
     return BaselinePrediction(

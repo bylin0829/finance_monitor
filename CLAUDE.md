@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## 專案現況
 
-設計規格在 [docs/spec.md](docs/spec.md)，是唯一的依據：實作前先讀相關章節，實作與規格不一致時，先問使用者要改哪一邊。里程碑 1（資料基礎）與里程碑 2（知識圖譜與因子 v0）已完成；里程碑 3（事件抽取）的準確率已達標，測試集標註還待使用者確認。影響映射（系統架構第 3 階段，spec v0.16）已完成，下一步是里程碑 4（歷史回測）。
+設計規格在 [docs/spec.md](docs/spec.md)，是唯一的依據：實作前先讀相關章節，實作與規格不一致時，先問使用者要改哪一邊。里程碑 1（資料基礎）與里程碑 2（知識圖譜與因子 v0）已完成；里程碑 3（事件抽取）的準確率已達標，測試集標註還待使用者確認。影響映射（系統架構第 3 階段，spec v0.16）已完成；里程碑 4（歷史回測，spec v0.17）的程式已完成，等回補 GDELT 新聞、抽取後跑回測。
 
 只在 Windows 本機執行，不用 Docker。技術選型：Python 3.12（uv 管理）+ APScheduler 做擷取與排程；SQLite（WAL 模式，檔案在 `data/`，不需要安裝資料庫服務；不要引入需要編譯的擴充）；SQLAlchemy 2 + Alembic；Claude API 做事件抽取；FastAPI 後端；Next.js 前端（尚未建立）。第一次安裝見 [docs/setup-windows.md](docs/setup-windows.md)。
 
@@ -28,7 +28,10 @@ uv run finance-monitor index-weights                  # 期交所加權指數權
 uv run finance-monitor exposures                      # 估計因子敏感度與照抄隔夜基準係數（每月一版，補齊還沒估過的月份；約 10 秒）
 uv run finance-monitor extract-eval --model claude-haiku-5-5   # 用 100 則標註新聞評估事件抽取（--title-only 只給標題；需要 ANTHROPIC_API_KEY）
 uv run finance-monitor events                         # 72 小時內還沒處理的新聞 → 聚類與抽取成事件（模型用 EXTRACT_MODEL 或 --model），新事件接著算 impacts
-uv run finance-monitor impacts                       # 補算還沒有目前 model_version 判斷的事件（不呼叫 LLM）
+uv run finance-monitor impacts                       # 補算還沒有目前 model_version 判斷的即時事件（不呼叫 LLM）
+uv run finance-monitor news-backfill --start 2024-07-01  # 回補 GDELT 歷史新聞（每天約 600 MB，2 年約 400 多 GB；中斷後重跑會續抓）
+uv run finance-monitor events --backfill              # 回補的新聞 → 事件（只給標題；先顯示則數再確認，--limit 分段）
+uv run finance-monitor backtest                       # 回測報告寫到 eval/backtest/（--mode live 看上線後的事件）
 uv run finance-monitor scheduler   # 啟動排程
 
 uv run pytest                                          # 全部測試；資料庫測試自動用暫存目錄的 SQLite 檔
@@ -58,7 +61,7 @@ uv run alembic revision --autogenerate -m "說明"        # 改 models.py 後產
 - `src/finance_monitor/ingest/news.py`、`gdelt.py`、`rss.py`：新聞的去重與寫入、GKG 原始檔輪詢、RSS 輪詢。first_seen_at 一律是系統實際看到的時間。
 - `src/finance_monitor/ingest/calendar.py`：經濟行事曆的指標清單（`INDICATORS`）與各來源。未來的排程改期時會刪除舊列，但有實際值或被事件、劇本引用的不刪。
 - `seeds/intl_companies.csv`、`src/finance_monitor/ingest/earnings.py`：30 家國際大廠（id 與 news_feeds 的 entity 欄一致；`universe-sync` 寫入 entities）與財報日。8-K 送件時間取代預估日期（前後 3 天內視為同一場，`sync_indicator` 的 `superseded_by`）；Nasdaq 只涵蓋 60 天，更晚的未來排程不刪（`confirmed_until`）。cik 空白的公司不抓 EDGAR。30 天內後面還有另一筆 2.02 的是預告或交車數（`split_preliminary`），不算財報日。
-- `seeds/themes.csv`、`seeds/relations.csv`、`src/finance_monitor/graph.py`：知識圖譜。台股公司實體 id 是 `TW＋代號`（`universe.tw_entity_id`）。relations.csv 的 `to_name` 要和股票池名稱一致（防代號打錯）；非主題邊 direction 留空（方向由 `DIRECTION_RULES`），主題邊必填，以 themes.csv 的 `positive_means` 為準。`graph-sync` 只新增與填 valid_to。回測對照組用 `graph_paths(..., by_evidence=True)`。第一版的邊是起草的，source_note 標「待確認」。
+- `seeds/themes.csv`、`seeds/relations.csv`、`src/finance_monitor/graph.py`：知識圖譜。台股公司實體 id 是 `TW＋代號`（`universe.tw_entity_id`）。relations.csv 的 `to_name` 要和股票池名稱一致（防代號打錯）；非主題邊 direction 留空（方向由 `DIRECTION_RULES`），主題邊必填，以 themes.csv 的 `positive_means` 為準。`graph-sync` 只新增與填 valid_to。圖譜版本由 `mode` 決定：上線判斷用 as_of，回測用 current（現行圖譜）與對照組 evidence。第一版的邊是起草的，source_note 標「待確認」。
 - `src/finance_monitor/exposures.py`：因子敏感度（factor_exposures，model = factor）。ρ、β 以因子方向為準（RISK 已對 VIX 取負號），不是以 regressor_id 指標為準。對齊用指標水準相減，美國時段因子取「日期早於 t」的最後一筆。只存 |t| ≥ 2；每月最後一個台股交易日一版，月底過 10 天才估；回測只能用 window_end + 10 天早於事件的版本，一律經過 `exposures_as_of`。
 - `src/finance_monitor/abnormal.py`：異常報酬（上市對「扣除自身的加權指數」、上櫃對櫃買指數，β 用 t 之前 120 天），基準係數與之後的回測都經過 `load_abnormal_returns`。權重來自 `index_weights`（`ingest/index_weights.py` 抓期交所），沒有快照的日子依股價與指數漲跌推算。
 - `src/finance_monitor/baseline.py`：「照抄隔夜」基準係數，費半、那斯達克 100 與個股本身的 ADR 對異常報酬（model = baseline，門檻與已反映程度用這組）和原始報酬（baseline_raw，只在回測報告對照）各迴歸一次。不論 t 值都存；`predict` 只用 |t| 最大的那一個指標。版本規則同因子，但要多 120 天歷史，第一版是 2024-07。
@@ -66,11 +69,13 @@ uv run alembic revision --autogenerate -m "說明"        # 改 models.py 後產
   - `candidates.py`：候選實體＝名稱或別名出現在標題、摘要裡的公司、國家、機構（`=` 開頭的別名區分大小寫）。別名來源：`seeds/intl_companies.csv`、`seeds/tw_aliases.csv`（台股英文名稱）、`seeds/agencies.csv`（國家與機構，中國是 CN）、`seeds/other_companies.csv`（30 家以外的常見公司；其中 10 家在 relations.csv 有起草的邊，其餘只用來辨識主角），都經 `universe-sync` 寫入 entities。主題與因子不比對，完整清單在提示裡。
   - `extraction_prompt.py`：規則、範例與 JSON schema。改這個檔（或 themes.csv）會改變 `prompt_version`，之後一定要重跑 `extract-eval` 和歷史最佳比較，下降就不能上線。`test_examples_follow_the_rules` 檢查範例本身合規。
   - `extraction.py`：呼叫 Claude API（structured outputs、系統提示快取、Opus／Sonnet 開 server-side fallback），`validate` 檢查規則；不合規則重跑一次，再失敗 invalid。測試用假的 client（`client.beta.messages.create`）。
-  - `events.py`：新聞 → 事件。72 小時內相似度 ≥ 0.86 的視為同一報導（duplicate，不呼叫 LLM）；新穎度、可信度規則在檔頭。每則新聞在 `extractions` 留一筆，沒有紀錄的才是「待處理」。API 錯誤時整輪停下、下一輪續做。
+  - `events.py`：新聞 → 事件。72 小時內相似度 ≥ 0.86 的視為同一報導（duplicate，不呼叫 LLM）；新穎度、可信度規則在檔頭。每則新聞在 `extractions` 留一筆，沒有紀錄的才是「待處理」。API 錯誤時整輪停下、下一輪續做。`run(backfill=True)` 處理回補的新聞（不限 72 小時，每 `CHUNK` 則一批）。
   - `embedding.py`：fastembed 的 bge-small-en-v1.5，模型下載到 `data/models/`；測試用假的 embedder，不下載。
   - `extraction_eval.py`、`eval/extraction_testset.csv`：測試集與評分（「完全正確」的定義在檔頭）。結果寫到 `eval/results/`，`history.csv` 依 testset 雜湊區分版本。測試集標註由 Claude 起草，status 欄「待確認」的要使用者確認。
   - 排程的 `events_poll` 只有在 `.env` 設了 `ANTHROPIC_API_KEY` 與 `EXTRACT_MODEL` 才會抽取。
-- `src/finance_monitor/impacts.py`：影響映射（spec「個股映射」第三步 v0.16）。事件 → 圖譜路徑（主角、主題，經 `graph_paths`）與因子路徑（`usable_window_end` 當時的 ρ）→ 每檔標的的分數，寫入 `impacts`（加總）與 `impact_paths`（各路徑，回測依關係類型分組用；兩張表都只新增）。主題與因子路徑用 |surprise| × 事件方向，主角路徑用 surprise 本身。`compute_impacts` 不寫資料庫，回測可直接呼叫（對照組 `by_evidence=True`）。計分設定（權重、規則表、可信度係數等）的雜湊是 `model_version`，公式本身改了要把 `FORMULA_VERSION` 加一。信心度在回測完成前一律 low。
+- `src/finance_monitor/impacts.py`：影響映射（spec「個股映射」第三步 v0.16）。事件 → 圖譜路徑（主角、主題，經 `graph_paths`）與因子路徑（`usable_window_end` 當時的 ρ）→ 每檔標的的分數，寫入 `impacts`（加總）與 `impact_paths`（各路徑，回測依關係類型分組用；兩張表都只新增）。主題與因子路徑用 |surprise| × 事件方向，主角路徑用 surprise 本身。`compute_impacts` 不寫資料庫，回測直接呼叫（`graph="current"`／`"evidence"`）；回補事件不寫入 impacts。計分設定（權重、規則表、可信度係數等）的雜湊是 `model_version`，公式本身改了要把 `FORMULA_VERSION` 加一。信心度在回測完成前一律 low。
+- `src/finance_monitor/backtest.py`：歷史回測（spec「回測的實作」v0.17）。樣本是事件 × 標的 × 路徑組（加上 total），`reaction_day` 做台股時間對齊與新聞時間三組，`BaselineBook` 依版本快取基準係數（`baseline.predict_from`）。主要統計只用非盤中、非重疊、有基準預測的樣本，系統與基準在同一批上比較。開盤後漂移用 `abnormal.load_abnormal_returns(..., with_open=True)` 的開盤到收盤異常報酬。
+- `src/finance_monitor/ingest/gdelt.py` 的 `GdeltBackfill`：GKG 原始檔回補，多執行緒下載、主執行緒以日為單位寫入，進度記在 `data/gdelt_backfill_done.txt`。回補新聞 ingest_mode = backfill、first_seen_at = GDELT 收錄時間（`store_articles(first_seen_at=None)`）；即時輪詢只看 live 的新聞。
 - `src/finance_monitor/ingest/tw_sources.py`：證交所與櫃買中心的介面與解析。欄位一律依名稱取值（兩個交易所都改過欄位）。證交所限速每 3 秒一個請求，不要調快，否則會被暫時封鎖 IP。
 - `src/finance_monitor/ingest/tw_prices.py`：行情寫入、斷點續抓與 adj_close。adj_close 由 `price_adjustments`（交易所公告的參考價）往回調整算出，只能用來算報酬；還原後單日漲跌超過 11% 會警告，通常是漏了價格調整。
 - 測試：`tests/conftest.py` 的 `migrated_engine` 在 pytest 暫存目錄建新的 SQLite 檔並升級到最新 migration，不會碰到正式資料庫；`fresh_engine` 每個測試各給一個全新的資料庫。擷取的測試用假的來源，不連網。

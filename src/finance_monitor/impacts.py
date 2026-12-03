@@ -166,9 +166,10 @@ def _factor_paths(
 
 
 def compute_impacts(
-    session: Session, event: EventInput, *, by_evidence: bool = False
+    session: Session, event: EventInput, *, graph: str = "as_of"
 ) -> list[AssetImpact]:
-    """事件影響的標的，依 |score| 由大到小。by_evidence 是回測對照組的圖譜（見 graph_paths）。"""
+    """事件影響的標的，依 |score| 由大到小。graph 是圖譜的版本（見 graph_paths 的 mode）：
+    上線判斷用 as_of，回測用 current 與對照組 evidence。"""
     if event.surprise == 0:
         return []
     base = event.novelty * CREDIBILITY_COEF[event.credibility]
@@ -178,7 +179,7 @@ def compute_impacts(
 
     if event.subjects:
         for p in graph_paths(
-            session, list(event.subjects), event.event_type, graph_day, by_evidence=by_evidence
+            session, list(event.subjects), event.event_type, graph_day, mode=graph
         ):
             value = event.surprise * p.direction * p.weight * p.exposure * base
             by_asset[p.asset_id].append(
@@ -187,9 +188,7 @@ def compute_impacts(
 
     theme_dirs = dict(event.themes)
     if theme_dirs:
-        for p in graph_paths(
-            session, list(theme_dirs), event.event_type, graph_day, by_evidence=by_evidence
-        ):
+        for p in graph_paths(session, list(theme_dirs), event.event_type, graph_day, mode=graph):
             d = theme_dirs[p.source_id]
             value = magnitude * d * p.direction * p.weight * p.exposure * base
             # 「記憶體報價 → 主題曝險・同向 → 南亞科」→「記憶體報價↑ → …」
@@ -303,14 +302,22 @@ class ImpactSummary:
 def update_impacts(engine: Engine, event_ids: list[int] | None = None) -> ImpactSummary:
     """替事件寫入目前 model_version 的判斷；已經寫過的事件略過。
 
-    event_ids 為 None 時處理所有還沒有這一版判斷的事件。沒有任何路徑的事件不會留下紀錄，
+    event_ids 為 None 時處理所有還沒有這一版判斷的即時事件。沒有任何路徑的事件不會留下紀錄，
     所以每次都會重算一次（不呼叫 LLM，只是查表）。
+
+    回補的事件不寫入 impacts：impacts 是系統「當時」的判斷，回補事件發生時系統還不存在，
+    回測（backtest.py）直接呼叫 compute_impacts，不經過這張表。
     """
     version = model_version()
     summary = ImpactSummary()
     with Session(engine) as session:
-        stmt = select(Event.id).where(
-            ~exists().where(Impact.event_id == Event.id, Impact.model_version == version)
+        stmt = (
+            select(Event.id)
+            .join(Article, Article.id == Event.first_article_id)
+            .where(
+                Article.ingest_mode == "live",
+                ~exists().where(Impact.event_id == Event.id, Impact.model_version == version),
+            )
         )
         if event_ids is not None:
             stmt = stmt.where(Event.id.in_(event_ids))

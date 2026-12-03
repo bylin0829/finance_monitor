@@ -220,3 +220,58 @@ def test_api_error_stops_and_resumes_next_run(engine: Engine):
     assert summary.processed == 2 and summary.error is None
     # 向量第一輪就算好、存起來了，第二輪不重算
     assert pipeline.embedder.calls == 1
+
+
+def _add_backfill(engine: Engine, title: str, at: datetime) -> int:
+    with Session(engine) as session, session.begin():
+        article = Article(
+            source="gdelt/x.com",
+            url=f"https://x.com/backfill/{title}",
+            title=title,
+            first_seen_at=at,
+            ingest_mode="backfill",
+        )
+        session.add(article)
+        session.flush()
+        return article.id
+
+
+def test_backfill_processes_old_articles_in_chunks(engine: Engine, monkeypatch):
+    monkeypatch.setattr("finance_monitor.events.CHUNK", 2)
+    old = datetime(2025, 3, 1, 12, 0, tzinfo=UTC)
+    first = _add_backfill(engine, "Nvidia beats", old)
+    _add_backfill(engine, "Fed holds rates", old + timedelta(hours=1))
+    _add_backfill(engine, "Nvidia tops estimates", old + timedelta(hours=2))  # 下一批
+    _add(engine, "live news", 10)
+    vectors = {
+        "Nvidia beats": _vec(1, 0),
+        "Fed holds rates": _vec(0, 1),
+        "Nvidia tops estimates": _vec(1, 0.1),
+        "live news": _vec(0, 0, 1),
+    }
+    outputs = {"Nvidia beats": _ok(), "Fed holds rates": None, "live news": _ok()}
+    pipeline, extractor = _pipeline(engine, vectors, outputs)
+    assert pipeline.pending_count(backfill=True) == 3
+    assert pipeline.pending_count(now=NOW) == 1
+
+    seen = []
+    summary = pipeline.run(backfill=True, progress=lambda s: seen.append(s.processed))
+    assert (summary.processed, summary.events, summary.duplicates) == (3, 1, 1)
+    assert seen == [2, 3]  # 兩批
+    # 第二批的重複報導比對到第一批已寫入的新聞
+    assert extractor.seen == ["Nvidia beats", "Fed holds rates"]
+    with Session(engine) as session:
+        event = session.scalar(select(Event).where(Event.first_article_id == first))
+        assert (
+            session.scalar(
+                select(func.count())
+                .select_from(EventArticle)
+                .where(EventArticle.event_id == event.id)
+            )
+            == 2
+        )
+    assert pipeline.pending_count(backfill=True) == 0
+
+    # 即時的流程不處理回補的新聞，反之亦然
+    assert pipeline.run(now=NOW).processed == 1
+    assert pipeline.run(backfill=True, limit=5).processed == 0
