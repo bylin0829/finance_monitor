@@ -1,4 +1,4 @@
-# 國際新聞 → 台股個股影響分析：設計規格 v0.13
+# 國際新聞 → 台股個股影響分析：設計規格 v0.14
 
 Dec 1, 2026 · @Danny
 
@@ -162,6 +162,16 @@ Dec 1, 2026 · @Danny
 
 每條邊都要記錄：方向（+1 或 −1，主題曝險邊必填）、曝險比例（若可取得，例如該客戶佔營收 25%）、資料來源、最後確認日期、生效與失效日期。關係超過 12 個月未確認就降權。例如：NVIDIA 財測上修 → 供應商：台積電（晶圓代工）、廣達與緯創（伺服器組裝）。
 
+實作細節（v0.14）：
+
+- 圖譜存成版控裡的兩份 CSV：`seeds/themes.csv`（主題實體）與 `seeds/relations.csv`（邊），是圖譜的唯一來源，改完執行 `graph-sync`。台股公司也是實體，id 為「TW＋股票代號」（例：TW2330），由 `universe-sync` 依股票池建立，assets.entity\_id 指向它。
+- 每個主題定義「主題變數上升」是什麼（positive\_means，例：記憶體報價上漲、出口管制加嚴、紅海航道受阻加劇），主題曝險邊的方向以它為準。事件對主題的 surprise 正負號也照這個定義。
+- 非主題邊的 direction 一律存 +1，方向由規則表決定；權重留空時用上表的預設值；曝險比例未知時取 0.5。超過 12 個月未確認的邊，權重乘以 0.5。
+- 同步只新增與填 valid\_to：CSV 新增的邊寫入，valid\_from 為同步當天；內容（方向、權重、曝險、日期、說明）改了的邊先關閉舊邊、再新增一筆；CSV 拿掉的邊只填 valid\_to。比對的鍵是（起點、終點、關係類型）。
+- 每條邊另有 role（path\_explain 括號裡的簡短說明）與 evidence\_from（見「驗證方法」）。path\_explain 例：「NVIDIA → 供應商 → 廣達（AI 伺服器組裝）」、「美國關稅 → 主題曝險・反向 → 寶成（鞋類出口美國）」。
+- 新聞主角就是台股公司時，走「自身」路徑，不用建邊。
+- 第一版 205 條邊（國際大廠 120 條、20 個主題 85 條）由 Claude 依公開資訊起草，source\_note 標「待確認」，verified\_at 是起草日（2026-12-03）。逐條用年報、法說會確認後改 CSV 的 verified\_at、exposure 與 source\_note，再執行 `graph-sync`。
+
 **沒有公司主角的事件**：MACRO、GEO、COMM 與部分 TRADE 事件的主角是機構或主題。有每日市場價格的變數（利率、美元、油價、風險偏好等）走因子路徑；沒有市場價格的主題走主題曝險邊。知識圖譜 v0 除了 30 家國際大廠，也要建這些主題邊：記憶體報價、面板報價、晶片出口管制、兩岸情勢、紅海航道等。
 
 **方向規則表（事件類型 × 關係）**
@@ -297,7 +307,7 @@ Dec 1, 2026 · @Danny
 | event\_articles | event\_id, article\_id | 事件與新聞的多對多關係 |
 | event\_factors | event\_id, factor\_id, direction | 事件影響的因子，每個事件最多 2 個 |
 | entities | id, type（company / theme / country / agency / factor）, name, aliases\[\], us\_ticker, tw\_code | 實體字典；台股公司 tw\_code 為股票代號；因子也是實體 |
-| relations | from\_id, to\_id, relation\_type, direction, weight, exposure, source\_note, verified\_at, valid\_from, valid\_to, created\_at | 知識圖譜的邊；修改時不覆蓋，舊邊填 valid\_to、另新增一筆 |
+| relations | from\_id, to\_id, relation\_type, direction, weight, exposure, source\_note, verified\_at, valid\_from, valid\_to, created\_at, evidence\_from, role | 知識圖譜的邊；修改時不覆蓋，舊邊填 valid\_to、另新增一筆。valid\_from 是系統得知的日期，evidence\_from 是公開資料最早可查到的日期，role 是 path\_explain 的簡短說明 |
 | assets | id, asset\_type（tw\_stock / index / fx / rate / commodity / adr / future）, code, name, entity\_id, market, timezone | 所有標的與市場指標：台股個股、加權與產業指數、因子代理指標、隔夜指標。因子代理指標的 entity\_id 指向該因子（例：費城半導體 → SEMI） |
 | index\_weights | index\_id, asset\_id, date, weight | 個股在大盤指數的市值權重（0–1），期交所每天公布；異常報酬扣除個股本身時用 |
 | prices | asset\_id, date, open, high, low, close, volume, adj\_close | 日線行情，涵蓋 assets 表所有標的；adj\_close 由 price\_adjustments 計算 |
@@ -415,7 +425,7 @@ R 為個股報酬，R\_m 為加權指數（或該股所屬產業指數）報酬�
 - 只用新聞「首次被系統看到」之前的資料做判斷（避免前視偏差）。
 - 回測用的知識圖譜原則上要用當時的版本，不能用今天才知道的供應鏈關係。但第一版的圖譜是現在才建的，回補 2 年的回測一定會用到「今天才知道」的關係，這個偏差無法完全避免。處理方式：
   - 回測報告明確標註「使用現行圖譜，命中率可能偏高」。
-  - 建邊時盡量依年報與法說會的年份填 valid\_from，回測時只使用 valid\_from 早於事件的邊，另外報告一組結果做比較。
+  - 建邊時依年報與法說會填 evidence\_from（公開資料最早可查到這條關係的日期；早於 2023-01-01 的一律填 2023-01-01，查不到就留空），回測時另外報告一組只用 evidence\_from 早於事件的邊的結果做比較（留空的邊不列入）。valid\_from 仍是系統得知的日期，用來還原 graph\_as\_of（v0.14；原本寫填在 valid\_from，會讓 graph\_as\_of 失真）。
   - 上線後的 impacts 都記錄 graph\_as\_of，從上線那天起的評估才是乾淨的；信心度分級改以上線後的資料為主時，要在規格中另行決定時點。
 - 因子敏感度與基準係數只能用事件前已估好的版本；經濟數據實際值用 ALFRED 的當時公布值。
 - 權重調整只用前 70% 的歷史期間，最後 30% 留作驗證，不碰。
@@ -506,6 +516,14 @@ R 為個股報酬，R\_m 為加權指數（或該股所屬產業指數）報酬�
 - 「照抄隔夜」基準同時估計對異常報酬（baseline）與對原始報酬（baseline\_raw）兩組係數。信心度「高」的門檻與成功指標用 baseline；baseline\_raw 只在回測報告中對照（v0.12）。
 - 上市個股的異常報酬改用「扣除該股本身的加權指數」，不用產業指數（v0.13）。
 - 用舊算法估的 baseline 係數（2024-07 到 2026-10 共 28 版）當天估、還沒被任何判斷或回測用過，一次性刪除後重估；這是 factor\_exposures 只新增規則的唯一例外，由 migration 0004 執行（v0.13）。
+- relations 新增 evidence\_from 欄，valid\_from 維持「系統得知的日期」（v0.14）。
+- 第一版圖譜由 Claude 依公開資訊起草、全部寫入並標「待確認」，再由使用者逐條確認（v0.14）。
+
+**v0.14 修改紀錄**（2026-12-03，實作知識圖譜時調整）
+
+- 「個股映射」補上知識圖譜的實作細節：兩份 CSV、台股公司實體、主題的 positive\_means、同步規則、降權方式、path\_explain 格式。
+- relations 新增 evidence\_from 與 role；「避免自欺的規則」改用 evidence\_from 做對照組，解決和 valid\_from 定義的矛盾。
+- 已決定事項：evidence\_from、圖譜起草方式。
 
 **v0.13 修改紀錄**（2026-12-03，異常報酬扣除個股本身）
 

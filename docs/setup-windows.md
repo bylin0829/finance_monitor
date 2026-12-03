@@ -66,6 +66,15 @@ uv run finance-monitor exposures       # 估計每檔台股對 9 個因子的敏
 
 期交所的權重頁只有最新一天，排程每天台北 07:20 抓一次累積。第一次執行 `exposures` 前先跑一次 `index-weights`，否則上市個股的異常報酬不會扣除個股本身。
 
+## 6. 知識圖譜
+
+```powershell
+uv run finance-monitor universe-sync   # 台股公司也要先成為實體
+uv run finance-monitor graph-sync      # seeds/themes.csv 與 seeds/relations.csv 寫入知識圖譜
+```
+
+改過兩份 CSV 後重跑 `graph-sync`。同步只新增與關閉邊，不會覆蓋：改過內容的邊會關閉舊的、另新增一筆，所以重跑沒有副作用。第一版的邊是起草的，source_note 標「待確認」，確認後改 CSV 的 verified_at 與 source_note 再同步。
+
 ## 備份
 
 先停掉排程與網站，再複製 `data/` 整個資料夾。執行中複製可能拿到不完整的檔案；需要在執行中備份時，用：

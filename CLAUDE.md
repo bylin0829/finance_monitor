@@ -15,7 +15,8 @@ cp .env.example .env               # 第一次：建立設定檔（可不改，�
 uv sync                            # 安裝相依套件
 uv run alembic upgrade head        # 套用 migration
 uv run finance-monitor db-check    # 確認資料庫檔案、SQLite 版本與 migration 版本
-uv run finance-monitor universe-sync                  # 因子寫入 entities；兩份 seeds CSV 寫入 assets
+uv run finance-monitor universe-sync                  # 因子、國際大廠、台股公司寫入 entities；兩份 seeds CSV 寫入 assets
+uv run finance-monitor graph-sync                     # 主題與關係表（seeds/themes.csv、relations.csv）寫入知識圖譜
 uv run finance-monitor tw-prices --start 2023-01-01   # 第一次回補台股行情（約兩小時，中斷後重跑會續抓）
 uv run finance-monitor tw-prices                      # 從最後一筆資料往回 10 天更新（排程每天也會跑）
 uv run finance-monitor market-prices                  # 因子代理指標與隔夜指標（約 10 秒，整段重抓）
@@ -38,7 +39,7 @@ uv run alembic revision --autogenerate -m "說明"        # 改 models.py 後產
 ## 程式結構
 
 - `src/finance_monitor/db/models.py`：所有資料表，對應規格「資料庫結構」一節。改表一定要同時產生 Alembic migration。
-- `migrations/versions/`：Alembic migration。只新增表的觸發器寫在 migration 的原生 SQL 裡，autogenerate 不會產生，新增同類表時要手動補（0003 是 batch 改表後重建觸發器的範例）。`tests/test_migrations.py::test_migration_matches_models` 會檢查 models 與 migration 是否一致。
+- `migrations/versions/`：Alembic migration。只新增表的觸發器寫在 migration 的原生 SQL 裡，autogenerate 不會產生，新增同類表時要手動補（0003 是 batch 改表後重建觸發器的範例，0005 是 relations 加欄位後重建觸發器的範例）。`tests/test_migrations.py::test_migration_matches_models` 會檢查 models 與 migration 是否一致。
 - `alembic.ini` 只能用 ASCII：Alembic 在中文版 Windows 用 cp950 讀它，放中文會出錯。
 - `src/finance_monitor/scheduler.py`：排程工作在 `JOBS` 註冊；排程時區一律 UTC。
 - `src/finance_monitor/clock.py`：時間工具。存入資料庫的時間一律帶時區並轉成 UTC，`to_utc` 會拒絕沒有時區的時間；ruff 的 DTZ 規則也會擋下 naive datetime。
@@ -54,6 +55,7 @@ uv run alembic revision --autogenerate -m "說明"        # 改 models.py 後產
 - `src/finance_monitor/ingest/news.py`、`gdelt.py`、`rss.py`：新聞的去重與寫入、GKG 原始檔輪詢、RSS 輪詢。first_seen_at 一律是系統實際看到的時間。
 - `src/finance_monitor/ingest/calendar.py`：經濟行事曆的指標清單（`INDICATORS`）與各來源。未來的排程改期時會刪除舊列，但有實際值或被事件、劇本引用的不刪。
 - `seeds/intl_companies.csv`、`src/finance_monitor/ingest/earnings.py`：30 家國際大廠（id 與 news_feeds 的 entity 欄一致；`universe-sync` 寫入 entities）與財報日。8-K 送件時間取代預估日期（前後 3 天內視為同一場，`sync_indicator` 的 `superseded_by`）；Nasdaq 只涵蓋 60 天，更晚的未來排程不刪（`confirmed_until`）。cik 空白的公司不抓 EDGAR。30 天內後面還有另一筆 2.02 的是預告或交車數（`split_preliminary`），不算財報日。
+- `seeds/themes.csv`、`seeds/relations.csv`、`src/finance_monitor/graph.py`：知識圖譜。台股公司實體 id 是 `TW＋代號`（`universe.tw_entity_id`）。relations.csv 的 `to_name` 要和股票池名稱一致（防代號打錯）；非主題邊 direction 留空（方向由 `DIRECTION_RULES`），主題邊必填，以 themes.csv 的 `positive_means` 為準。`graph-sync` 只新增與填 valid_to。回測對照組用 `graph_paths(..., by_evidence=True)`。第一版的邊是起草的，source_note 標「待確認」。
 - `src/finance_monitor/exposures.py`：因子敏感度（factor_exposures，model = factor）。ρ、β 以因子方向為準（RISK 已對 VIX 取負號），不是以 regressor_id 指標為準。對齊用指標水準相減，美國時段因子取「日期早於 t」的最後一筆。只存 |t| ≥ 2；每月最後一個台股交易日一版，月底過 10 天才估；回測只能用 window_end + 10 天早於事件的版本，一律經過 `exposures_as_of`。
 - `src/finance_monitor/abnormal.py`：異常報酬（上市對「扣除自身的加權指數」、上櫃對櫃買指數，β 用 t 之前 120 天），基準係數與之後的回測都經過 `load_abnormal_returns`。權重來自 `index_weights`（`ingest/index_weights.py` 抓期交所），沒有快照的日子依股價與指數漲跌推算。
 - `src/finance_monitor/baseline.py`：「照抄隔夜」基準係數，費半、那斯達克 100 與個股本身的 ADR 對異常報酬（model = baseline，門檻與已反映程度用這組）和原始報酬（baseline_raw，只在回測報告對照）各迴歸一次。不論 t 值都存；`predict` 只用 |t| 最大的那一個指標。版本規則同因子，但要多 120 天歷史，第一版是 2024-07。

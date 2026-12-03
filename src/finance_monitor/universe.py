@@ -119,6 +119,32 @@ def sync_assets(session: Session, rows: list[dict[str, str]]) -> SyncResult:
     return SyncResult(added, updated, not_in_csv)
 
 
+def tw_entity_id(code: str) -> str:
+    """台股公司在 entities 的 id（例：TW2330）；知識圖譜的邊指向這個 id。"""
+    return f"TW{code}"
+
+
+def sync_tw_companies(session: Session, rows: list[dict[str, str]]) -> list[dict[str, str]]:
+    """股票池的個股寫入 entities（type = company，tw_code = 股票代號）。名稱以 CSV 為準
+    （去掉證交所標的 *）；別名不動，由實體連結另外維護。回傳加上 entity_id 的 rows，
+    交給 sync_assets 寫入 assets.entity_id。"""
+    result = []
+    for row in rows:
+        if row["asset_type"] != "tw_stock":
+            result.append(row)
+            continue
+        entity_id = tw_entity_id(row["code"])
+        values = {"type": "company", "name": row["name"].replace("*", ""), "tw_code": row["code"]}
+        stmt = insert(Entity).values(id=entity_id, aliases=[], **values)
+        session.execute(
+            stmt.on_conflict_do_update(
+                index_elements=["id"], set_={k: stmt.excluded[k] for k in values}
+            )
+        )
+        result.append({**row, "entity_id": entity_id})
+    return result
+
+
 @dataclass(frozen=True)
 class Company:
     id: str
