@@ -30,6 +30,7 @@ from sqlalchemy.orm import Session
 
 from finance_monitor.clock import TAIPEI, taipei_today, to_utc
 from finance_monitor.db.models import Asset, FactorExposure, Price
+from finance_monitor.db.session import write_session
 from finance_monitor.factors import FACTORS, PROXY_SIGN
 from finance_monitor.ingest.tw_prices import INDEX_ASSET_IDS, TWSE
 
@@ -271,7 +272,7 @@ def update_exposures(
             continue
         rows = estimate_version(window_end, tw_dates, stocks, factors, changes, returns)
         if rows:
-            with Session(engine) as session, session.begin():
+            with write_session(engine) as session, session.begin():
                 session.execute(insert(FactorExposure).on_conflict_do_nothing(), rows)
         summary.versions.append(window_end)
         summary.rows += len(rows)

@@ -97,7 +97,7 @@ uv run finance-monitor extract-eval --model claude-haiku-5-5 --title-only
 
 ```powershell
 uv run finance-monitor news-backfill --start 2024-07-01   # GDELT 歷史新聞；約 500 GB 下載、一天以上，中斷後重跑會續抓
-uv run finance-monitor events --backfill                  # 回補的新聞 → 事件（會先顯示則數，確認後才呼叫 API）
+uv run finance-monitor events-backfill --wait             # 回補的新聞 → 事件（Message Batches；會先顯示則數，確認後才呼叫 API）
 uv run finance-monitor backtest                           # 報告寫到 eval/backtest/
 ```
 

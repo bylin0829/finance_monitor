@@ -33,6 +33,7 @@ from sqlalchemy.orm import Session
 from finance_monitor.abnormal import BETA_WINDOW, load_abnormal_returns
 from finance_monitor.clock import taipei_today
 from finance_monitor.db.models import Asset, FactorExposure
+from finance_monitor.db.session import write_session
 from finance_monitor.exposures import (
     CALENDAR_ASSET,
     MIN_OBS,
@@ -164,7 +165,7 @@ def update_baseline(
             for row in estimate_version(window_end, tw_dates, targets[m], changes, adr_of, m)
         ]
         if rows:
-            with Session(engine) as session, session.begin():
+            with write_session(engine) as session, session.begin():
                 session.execute(insert(FactorExposure).on_conflict_do_nothing(), rows)
         summary.versions.append(window_end)
         for row in rows:

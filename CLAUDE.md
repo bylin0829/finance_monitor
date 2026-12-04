@@ -33,7 +33,7 @@ uv run finance-monitor extract-eval --model claude-haiku-5-5   # 用 100 則標�
 uv run finance-monitor events                         # 72 小時內還沒處理的新聞 → 聚類與抽取成事件（模型用 EXTRACT_MODEL 或 --model），新事件接著算 impacts
 uv run finance-monitor impacts                       # 補算還沒有目前 model_version 判斷的即時事件（不呼叫 LLM）
 uv run finance-monitor news-backfill --start 2024-07-01  # 回補 GDELT 歷史新聞（每天約 600 MB，2 年約 400 多 GB；中斷後重跑會續抓）
-uv run finance-monitor events --backfill              # 回補的新聞 → 事件（只給標題；先顯示則數再確認，--limit 分段）
+uv run finance-monitor events-backfill --wait         # 回補的新聞 → 事件（Message Batches；先顯示則數再確認，--limit 分段，中斷後重跑會接著做）
 uv run finance-monitor backtest                       # 回測報告寫到 eval/backtest/（--mode live 看上線後的事件）
 uv run finance-monitor scheduler   # 啟動排程
 uv run finance-monitor serve       # 網站後端（127.0.0.1:8000；--reload 開發用）
@@ -59,6 +59,7 @@ uv run alembic revision --autogenerate -m "說明"        # 改 models.py 後產
 - SQLite 改表要用 Alembic batch 模式（`env.py` 已開 `render_as_batch`）。batch 模式會重建表，重建後原本的觸發器會消失，改到只新增的表時要在 migration 裡重建觸發器。
 - `relations` 的觸發器逐欄列出「不能改的欄位」；替 `relations` 加欄位時要重建觸發器，`test_relations_trigger_locks_every_column` 會檢查。
 - SQLite 同一時間只有一個寫入者：寫入交易要短，大量回補分批 commit。
+- 寫入交易一律用 `db/session.py` 的 `write_session(engine)`（BEGIN IMMEDIATE）：普通 BEGIN 先讀後寫時，若中間有別的程序寫入，升級會立刻 `database is locked`、不等 busy_timeout（2026-12-04 新聞回補與事件抽取同時跑時發生）。只讀的 session 不要用它，以免長時間讀取擋住寫入。
 - `seeds/tw_universe.csv`：股票池（0050＋0051 成分股＋spec 大廠名單的候選台股）與兩個台股指數，是股票池的唯一來源。由 `scripts/build_tw_universe.py` 產生，可手動改；改完執行 `universe-sync`。新加入的個股要用 `tw-prices --start ... --force` 回補歷史。
 - `seeds/market_assets.csv`：因子代理指標與隔夜指標，`source`／`source_code` 指定來源（fred、yahoo、csindex、cbc、sse）。因子的代理指標用 `entity_id` 指向因子；9 個因子代碼在 `factors.py`，是固定分類。ADR 用 `tw_asset_id` 指向對應的台股（不寫入 assets，`universe.adr_underlyings` 讀取）。
 - `src/finance_monitor/ingest/market_sources.py`、`market_prices.py`：市場指標的來源與寫入。每個序列一個請求拿整段歷史，每次整段重抓（Yahoo 的還原價會整段改變）。FRED 對自訂 User-Agent 的 Python 請求不回應，要用 httpx 預設值。
@@ -78,6 +79,7 @@ uv run alembic revision --autogenerate -m "說明"        # 改 models.py 後產
   - `embedding.py`：fastembed 的 bge-small-en-v1.5，模型下載到 `data/models/`；測試用假的 embedder，不下載。
   - `extraction_eval.py`、`eval/extraction_testset.csv`：測試集與評分（「完全正確」的定義在檔頭）。結果寫到 `eval/results/`，`history.csv` 依 testset 雜湊區分版本。測試集標註由 Claude 起草，status 欄「待確認」的要使用者確認。
   - 排程的 `events_poll` 只有在 `.env` 設了 `ANTHROPIC_API_KEY` 與 `EXTRACT_MODEL` 才會抽取。
+- `src/finance_monitor/backfill_events.py`：回補新聞 → 事件（spec v0.20），用 Message Batches。三個階段：`submit`（依時間標出重複報導、其餘送批次）、`collect`（取回結果、不合規則即時重跑）、`build`（依時間建事件，進度在 `pipeline_cursors`，碰到批次沒取回的就停）。批次記在 `llm_batches`，還沒取回的批次裡的新聞不重送。只處理 `data/gdelt_backfill_done.txt` 連續完成的日子。`Extractor.prepare`／`request_params`／`complete(first=...)` 讓即時呼叫與批次共用檢查與重跑。
 - `src/finance_monitor/impacts.py`：影響映射（spec「個股映射」第三步 v0.16）。事件 → 圖譜路徑（主角、主題，經 `graph_paths`）與因子路徑（`usable_window_end` 當時的 ρ）→ 每檔標的的分數，寫入 `impacts`（加總）與 `impact_paths`（各路徑，回測依關係類型分組用；兩張表都只新增）。主題與因子路徑用 |surprise| × 事件方向，主角路徑用 surprise 本身。`compute_impacts` 不寫資料庫，回測直接呼叫（`graph="current"`／`"evidence"`）；回補事件不寫入 impacts。計分設定（權重、規則表、可信度係數等）的雜湊是 `model_version`，公式本身改了要把 `FORMULA_VERSION` 加一。信心度在回測完成前一律 low。
 - `src/finance_monitor/backtest.py`：歷史回測（spec「回測的實作」v0.17）。樣本是事件 × 標的 × 路徑組（加上 total），`reaction_day` 做台股時間對齊與新聞時間三組，`BaselineBook` 依版本快取基準係數（`baseline.predict_from`）。主要統計只用非盤中、非重疊、有基準預測的樣本，系統與基準在同一批上比較。開盤後漂移用 `abnormal.load_abnormal_returns(..., with_open=True)` 的開盤到收盤異常報酬。
 - `src/finance_monitor/ingest/gdelt.py` 的 `GdeltBackfill`：GKG 原始檔回補，多執行緒下載、主執行緒以日為單位寫入，進度記在 `data/gdelt_backfill_done.txt`。回補新聞 ingest_mode = backfill、first_seen_at = GDELT 收錄時間（`store_articles(first_seen_at=None)`）；即時輪詢只看 live 的新聞。

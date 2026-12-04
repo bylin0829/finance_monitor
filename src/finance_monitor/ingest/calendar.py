@@ -26,6 +26,7 @@ from sqlalchemy.orm import Session
 
 from finance_monitor.clock import utc_now
 from finance_monitor.db.models import CalendarEvent, CalendarScenario, Event
+from finance_monitor.db.session import write_session
 from finance_monitor.ingest.http import FetchError, ThrottledClient
 from finance_monitor.ingest.tw_sources import FormatError
 
@@ -340,7 +341,7 @@ def update_calendar(
             log.error("行事曆 %s 失敗：%s", ind.code, exc)
             summary.skipped[ind.code] = str(exc)
             continue
-        with Session(engine) as session, session.begin():
+        with write_session(engine) as session, session.begin():
             added, removed = sync_indicator(session, ind, scheduled, now=now)
         summary.added[ind.code], summary.removed[ind.code] = added, removed
         log.info("行事曆 %s：%d 筆排程，新增 %d、刪除 %d", ind.code, len(scheduled), added, removed)

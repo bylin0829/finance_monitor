@@ -207,6 +207,35 @@ class Extraction(Base):
     created_at: Mapped[datetime] = _created_at()
 
 
+class LlmBatch(Base):
+    """送出的 Message Batches（回補新聞的事件抽取，backfill_events.py）。
+
+    article_ids 是這批的新聞；collected_at 為空的是還沒取回的批次，裡面的新聞不重送。
+    """
+
+    __tablename__ = "llm_batches"
+
+    id: Mapped[str] = mapped_column(Text, primary_key=True)  # API 的 batch id
+    model: Mapped[str] = mapped_column(Text)
+    prompt_version: Mapped[str] = mapped_column(Text)
+    article_ids: Mapped[list[int]] = mapped_column(JSON)
+    submitted_at: Mapped[datetime] = _created_at()
+    collected_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
+    succeeded: Mapped[int | None] = mapped_column(Integer)
+    failed: Mapped[int | None] = mapped_column(Integer)  # errored、expired、canceled：之後重送
+
+
+class PipelineCursor(Base):
+    """依時間先後處理的工作做到哪裡：(first_seen_at, article_id) 以前的都處理完了。"""
+
+    __tablename__ = "pipeline_cursors"
+
+    name: Mapped[str] = mapped_column(Text, primary_key=True)
+    first_seen_at: Mapped[datetime] = mapped_column(UTCDateTime())
+    article_id: Mapped[int] = mapped_column(Integer)
+    updated_at: Mapped[datetime] = _created_at()
+
+
 class EventFactor(Base):
     """事件影響的因子，每個事件最多 2 個（上限由應用層檢查）。"""
 

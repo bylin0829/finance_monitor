@@ -19,6 +19,7 @@ from sqlalchemy.orm import Session
 
 from finance_monitor.clock import taipei_today
 from finance_monitor.db.models import Asset, Price
+from finance_monitor.db.session import write_session
 from finance_monitor.ingest.http import FetchError
 from finance_monitor.ingest.market_sources import (
     CbcSource,
@@ -110,7 +111,7 @@ def update_market_prices(
             log.error("%s（%s %s）抓取失敗：%s", asset_id, row["source"], row["source_code"], exc)
             summary.failed[asset_id] = str(exc)
             continue
-        with Session(engine) as session, session.begin():
+        with write_session(engine) as session, session.begin():
             summary.rows[asset_id] = upsert_prices(session, asset_id, bars)
     log.info(
         "市場指標 %s～%s：%d 個序列共 %d 筆，失敗 %d 個",
@@ -159,7 +160,7 @@ def import_prices_csv(engine: Engine, asset_id: str, path: Path) -> int:
                     parse_number(r.get("adj_close")),
                 )
             )
-    with Session(engine) as session, session.begin():
+    with write_session(engine) as session, session.begin():
         if session.get(Asset, asset_id) is None:
             raise ValueError(f"assets 表沒有 {asset_id}")
         return upsert_prices(session, asset_id, bars)

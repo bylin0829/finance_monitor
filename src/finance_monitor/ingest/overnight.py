@@ -30,6 +30,7 @@ from sqlalchemy.orm import Session
 
 from finance_monitor.clock import TAIPEI, UTC, to_utc, utc_now
 from finance_monitor.db.models import Asset, OvernightSnapshot, Price
+from finance_monitor.db.session import write_session
 from finance_monitor.ingest.http import FetchError, ThrottledClient
 from finance_monitor.ingest.market_sources import YAHOO_CHART, parse_yahoo_chart
 from finance_monitor.ingest.tw_prices import INDEX_ASSET_IDS, TWSE
@@ -267,7 +268,7 @@ def take_snapshot(
                 }
             )
     if values:
-        with Session(engine) as session, session.begin():
+        with write_session(engine) as session, session.begin():
             session.execute(insert(OvernightSnapshot).on_conflict_do_nothing(), values)
     summary.rows = len(values)
     log.info("隔夜快照 %s：%d 筆，失敗 %d 筆", now, summary.rows, len(summary.failed))

@@ -47,9 +47,8 @@ def db_check() -> None:
 def universe_sync() -> None:
     """因子、30 家國際大廠、國家與機構、股票池的台股公司（含英文名稱）寫入 entities；
     股票池、市場指標與隔夜快照（只在快照出現的標的）三份 CSV 寫入 assets。"""
-    from sqlalchemy.orm import Session
-
     from finance_monitor.db import get_engine
+    from finance_monitor.db.session import write_session
     from finance_monitor.factors import FACTORS, sync_factors
     from finance_monitor.universe import (
         read_agencies,
@@ -74,7 +73,7 @@ def universe_sync() -> None:
         for r in read_overnight_assets(known=known)
         if r["new"]
     ]
-    with Session(get_engine()) as session, session.begin():
+    with write_session(get_engine()) as session, session.begin():
         sync_factors(session)
         sync_companies(session, companies)
         sync_agencies(session, agencies)
@@ -255,10 +254,10 @@ def earnings() -> None:
 @app.command("graph-sync")
 def graph_sync() -> None:
     """主題與關係表（seeds/themes.csv、seeds/relations.csv）同步到知識圖譜。先跑 universe-sync。"""
-    from sqlalchemy.orm import Session
 
     from finance_monitor.clock import taipei_today
     from finance_monitor.db import get_engine
+    from finance_monitor.db.session import write_session
     from finance_monitor.graph import (
         graph_inputs,
         read_relations,
@@ -268,7 +267,7 @@ def graph_sync() -> None:
     )
 
     themes = read_themes()
-    with Session(get_engine()) as session, session.begin():
+    with write_session(get_engine()) as session, session.begin():
         sync_themes(session, themes)
         companies, theme_ids, tw_names = graph_inputs(session)
         if not tw_names or not companies:
@@ -425,36 +424,21 @@ def extract_eval(
 def events(
     model: Annotated[str | None, typer.Option(help="預設用 EXTRACT_MODEL")] = None,
     limit: Annotated[int | None, typer.Option(help="最多處理幾則新聞")] = None,
-    backfill: Annotated[bool, typer.Option(help="處理回補的新聞（回測用，不限 72 小時）")] = False,
-    yes: Annotated[bool, typer.Option("--yes", help="回補時不再確認")] = False,
 ) -> None:
-    """把還沒處理的即時新聞（72 小時內）聚類並抽取成事件；--backfill 處理回補的新聞。"""
+    """把還沒處理的即時新聞（72 小時內）聚類並抽取成事件，新事件接著算 impacts。
+    回補的新聞用 events-backfill。"""
     from finance_monitor.db import get_engine
     from finance_monitor.embedding import Embedder
     from finance_monitor.events import EventPipeline
 
     pipeline = EventPipeline(get_engine(), _extractor(model, None), Embedder())
-    if backfill:
-        pending = pipeline.pending_count(backfill=True)
-        todo = pending if limit is None else min(limit, pending)
-        typer.echo(
-            f"待處理的回補新聞 {pending:,} 則，這次處理 {todo:,} 則"
-            "（重複報導不呼叫 LLM，實際呼叫次數較少；中斷後重跑會接著做）"
-        )
-        if todo and not yes:
-            typer.confirm("要開始呼叫 Claude API 嗎？", abort=True)
-
-    def _progress(s) -> None:
-        if backfill:
-            typer.echo(f"已處理 {s.processed:,} 則：事件 {s.events:,}、重複 {s.duplicates:,}")
-
-    summary = pipeline.run(limit=limit, backfill=backfill, progress=_progress)
+    summary = pipeline.run(limit=limit)
     typer.echo(
         f"處理 {summary.processed} 則：新事件 {summary.events}、重複 {summary.duplicates}、"
         f"無關 {summary.irrelevant}、不合格式 {summary.invalid}、拒答 {summary.refused}；"
         f"輸入 {summary.input_tokens:,} tokens、輸出 {summary.output_tokens:,} tokens"
     )
-    if summary.event_ids and not backfill:
+    if summary.event_ids:
         from finance_monitor.impacts import update_impacts
 
         result = update_impacts(pipeline.engine, summary.event_ids)
@@ -462,6 +446,83 @@ def events(
     if summary.error:
         typer.echo(f"中途停止：{summary.error}", err=True)
         raise typer.Exit(1)
+
+
+@app.command("events-backfill")
+def events_backfill(
+    model: Annotated[str | None, typer.Option(help="預設用 EXTRACT_MODEL")] = None,
+    limit: Annotated[int | None, typer.Option(help="這次最多送幾則進批次")] = None,
+    wait: Annotated[
+        bool, typer.Option("--wait", help="一直跑到全部做完：每隔一段時間取回批次、建事件、再送")
+    ] = False,
+    interval: Annotated[int, typer.Option(help="--wait 時每輪間隔幾分鐘")] = 10,
+    yes: Annotated[bool, typer.Option("--yes", help="不再確認")] = False,
+) -> None:
+    """回補的新聞 → 事件，用 Message Batches 抽取（只給標題，費用是即時呼叫的一半）。
+
+    每輪三步：取回已結束的批次、依時間先後建事件、標出重複報導並把其餘的送成批次。
+    只處理新聞回補已經連續完成的日子；中斷後重跑會接著做。"""
+    import time as time_module
+
+    from finance_monitor import backfill_events as bf
+    from finance_monitor.db import get_engine
+    from finance_monitor.embedding import Embedder
+
+    engine = get_engine()
+    until = bf.backfill_until()
+    if until is None:
+        typer.echo("新聞回補還沒有完成任何一天（data/gdelt_backfill_done.txt）", err=True)
+        raise typer.Exit(1)
+    extractor = _extractor(model, None)
+    embedder = Embedder()
+    pending, in_flight = bf.pending_count(engine, until)
+    typer.echo(
+        f"新聞回補連續完成到 {until:%Y-%m-%d} 以前；還沒有抽取結果的回補新聞 {pending:,} 則"
+        f"（其中 {in_flight:,} 則已在批次裡）。重複報導不呼叫 LLM，其餘用 {extractor.model} 的"
+        " Message Batches 抽取"
+    )
+    if pending - in_flight > 0 and not yes:
+        typer.confirm("要開始送出批次（呼叫 Claude API）嗎？", abort=True)
+
+    while True:
+        collected = bf.collect(engine, extractor)
+        if collected.batches:
+            typer.echo(
+                f"取回 {collected.batches} 批：{collected.statuses}，失敗 {collected.failed}"
+                f"（下次重送）、即時重跑 {collected.retried}"
+            )
+        built = bf.build(engine, until=until)
+        typer.echo(
+            f"建事件：{built.articles:,} 則，新事件 {built.events:,}、"
+            f"加入既有事件 {built.attached:,}"
+        )
+        until = bf.backfill_until() or until  # 新聞回補可能又完成了幾天
+        submitted = bf.submit(
+            engine,
+            extractor,
+            embedder,
+            until=until,
+            limit=limit,
+            progress=lambda s: typer.echo(
+                f"  已看 {s.articles:,} 則：重複 {s.duplicates:,}、送出 {s.submitted:,}"
+            ),
+        )
+        typer.echo(
+            f"送出 {submitted.submitted:,} 則（{len(submitted.batch_ids)} 批），"
+            f"重複 {submitted.duplicates:,}"
+            + (f"；{submitted.stopped}" if submitted.stopped else "")
+        )
+        if not wait:
+            break
+        pending, in_flight = bf.pending_count(engine, until)
+        if pending == 0 and in_flight == 0 and bf.unbuilt_ok(engine) == 0:
+            typer.echo("全部做完了")
+            break
+        if limit is not None and submitted.submitted == 0 and in_flight == 0:
+            typer.echo("已送完 --limit 的則數")
+            break
+        typer.echo(f"等 {interval} 分鐘：待處理 {pending:,} 則，批次中 {in_flight:,} 則")
+        time_module.sleep(interval * 60)
 
 
 @app.command()

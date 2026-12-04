@@ -16,6 +16,7 @@ from sqlalchemy.orm import Session
 from finance_monitor.api import queries, schemas
 from finance_monitor.api.market import MarketCache
 from finance_monitor.db.models import EVENT_TYPES
+from finance_monitor.db.session import write_session
 
 FRONTEND_ORIGINS = ["http://localhost:3000", "http://127.0.0.1:3000"]
 
@@ -113,8 +114,10 @@ def create_app(engine: Engine | None = None) -> FastAPI:
         return queries.calendar(s, days=days)
 
     @app.post("/api/impacts/{impact_id}/reviews", response_model=schemas.ReviewOut, status_code=201)
-    def post_review(impact_id: int, review: schemas.ReviewIn, s: SessionDep) -> schemas.ReviewOut:
-        with s.begin():
+    def post_review(
+        impact_id: int, review: schemas.ReviewIn, request: Request
+    ) -> schemas.ReviewOut:
+        with write_session(request.app.state.engine) as s, s.begin():
             row = queries.add_review(s, impact_id, review)
             if row is None:
                 raise HTTPException(404, "沒有這個判斷")
