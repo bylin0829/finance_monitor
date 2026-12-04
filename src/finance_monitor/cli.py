@@ -467,6 +467,7 @@ def events_backfill(
 
     from finance_monitor import backfill_events as bf
     from finance_monitor.budget import Budget
+    from finance_monitor.clock import TAIPEI, utc_now
     from finance_monitor.db import get_engine
     from finance_monitor.embedding import Embedder
 
@@ -528,11 +529,13 @@ def events_backfill(
             break
         pending, in_flight = bf.pending_count(engine, until)
         if out_of_budget and in_flight == 0:
+            resets_at = budget.status(engine, extractor.model).resets_at
             typer.echo(
-                "本月 Claude API 預算已用完，停止送批次；下個月（UTC 1 日起）重跑 events-backfill "
-                "會接著做"
+                f"Claude API 預算已用完，等到 {resets_at.astimezone(TAIPEI):%Y-%m-%d %H:%M}（台北）"
+                "額度重置後接著做"
             )
-            break
+            time_module.sleep(max(0.0, (resets_at - utc_now()).total_seconds()) + 120)
+            continue
         if pending == 0 and in_flight == 0 and bf.unbuilt_ok(engine) == 0:
             typer.echo("全部做完了")
             break

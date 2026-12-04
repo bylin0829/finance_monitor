@@ -10,7 +10,7 @@ from test_backfill_events import _add as add_backfill
 from test_events import NOW, _add, _ok, _pipeline, _vec
 
 from finance_monitor import backfill_events as bf
-from finance_monitor.budget import Budget, batch_request_cost, cost_usd, month_start, spent
+from finance_monitor.budget import Budget, batch_request_cost, cost_usd, period, spent
 from finance_monitor.db.models import Article, Extraction, LlmBatch
 from finance_monitor.extraction import Extractor, Usage
 from finance_monitor.universe import read_companies, sync_companies
@@ -25,9 +25,24 @@ def test_cost_usd_prices_each_token_kind():
     assert 5e-5 < batch_request_cost("claude-haiku-5-5") < 2e-4
 
 
-def test_month_start_is_utc():
+def test_period_follows_the_reset_time():
     taipei_morning = datetime(2026, 12, 31, 20, 0, tzinfo=UTC)  # 台北已經是 1/1
-    assert month_start(taipei_morning) == datetime(2026, 12, 1, tzinfo=UTC)
+    assert period(taipei_morning) == (
+        datetime(2026, 12, 1, tzinfo=UTC),
+        datetime(2027, 1, 1, tzinfo=UTC),
+    )
+    anchor = datetime.fromisoformat("2026-12-13T10:25:00+08:00")
+    start, end = period(datetime(2026, 12, 4, 7, 0, tzinfo=UTC), anchor)
+    assert start == datetime(2026, 11, 13, 2, 25, tzinfo=UTC)
+    assert end == datetime(2026, 12, 13, 2, 25, tzinfo=UTC)
+    assert period(end, anchor)[0] == end  # 重置那一刻起算新的一期
+    assert period(datetime(2027, 3, 1, tzinfo=UTC), anchor)[0] == datetime(
+        2027, 2, 13, 2, 25, tzinfo=UTC
+    )
+    jan31 = datetime(2027, 1, 31, tzinfo=UTC)  # 沒有 31 日的月份用月底
+    assert period(datetime(2027, 3, 1, tzinfo=UTC), jan31)[0] == datetime(2027, 2, 28, tzinfo=UTC)
+    with pytest.raises(ValueError):
+        period(anchor=datetime(2026, 12, 13, 10, 25))  # noqa: DTZ001
 
 
 def _extraction(engine: Engine, cost: float, created_at: datetime | None = None) -> None:
@@ -52,7 +67,7 @@ def test_spent_counts_this_month_only(fresh_engine: Engine):
     _extraction(fresh_engine, 1.5)
     _extraction(fresh_engine, 2.0)
     _extraction(fresh_engine, 7.0, created_at=datetime(2020, 1, 31, tzinfo=UTC))
-    assert spent(fresh_engine) == pytest.approx(3.5)
+    assert spent(fresh_engine, datetime(2026, 1, 1, tzinfo=UTC)) == pytest.approx(3.5)
 
 
 @pytest.mark.db
@@ -88,7 +103,7 @@ def test_backfill_stops_at_budget(fresh_engine: Engine):
     with Session(engine) as session:
         costs = list(session.scalars(select(Extraction.cost_usd)))
     assert len(costs) == 2 and all(c > 0 for c in costs)
-    assert spent(engine) == pytest.approx(sum(costs))
+    assert spent(engine, datetime(2026, 1, 1, tzinfo=UTC)) == pytest.approx(sum(costs))
 
 
 @pytest.mark.db

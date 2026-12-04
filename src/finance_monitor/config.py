@@ -1,3 +1,4 @@
+from datetime import datetime
 from functools import lru_cache
 from pathlib import Path
 
@@ -27,6 +28,8 @@ class Settings(BaseSettings):
     # Claude API 月預算（美元，budget.py）：空白時不限制。回補只能用到「預算 − 保留額」
     llm_monthly_budget_usd: float | None = None
     llm_live_reserve_usd: float = 10.0
+    # 額度重置的時間（帶時區），之後每個月同一天同一時間重置；空白時用 UTC 每月 1 日
+    llm_budget_reset_at: datetime | None = None
     # 警示（alerts.py）：觀察清單是台股代號，以逗號分隔；SMTP 沒設定時不寄
     alert_watchlist: str = ""
     alert_email_to: str | None = None
