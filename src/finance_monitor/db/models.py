@@ -450,6 +450,25 @@ class ImpactPath(Base):
     path_explain: Mapped[str] = mapped_column(Text)
 
 
+class Alert(Base):
+    """已寄出的警示（spec「畫面規劃」5）。
+
+    同一事件、同一標的只通知一次，換 model_version 也不重寄。
+    """
+
+    __tablename__ = "alerts"
+    __table_args__ = (UniqueConstraint("event_id", "asset_id", name="uq_alerts_event_asset"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    event_id: Mapped[int] = mapped_column(ForeignKey("events.id"))
+    asset_id: Mapped[str] = mapped_column(ForeignKey("assets.id"))
+    impact_id: Mapped[int] = mapped_column(ForeignKey("impacts.id"))
+    channel: Mapped[str] = mapped_column(Text)  # email
+    recipient: Mapped[str] = mapped_column(Text)
+    reflection: Mapped[str | None] = mapped_column(Text)  # 寄出時的已反映程度
+    sent_at: Mapped[datetime] = _created_at()
+
+
 class Review(Base):
     """使用者的人工覆核，日後調整權重的標註資料。"""
 

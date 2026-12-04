@@ -5,6 +5,7 @@
 """
 
 from collections.abc import Iterator
+from functools import lru_cache
 from typing import Annotated
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
@@ -17,6 +18,17 @@ from finance_monitor.api.market import MarketCache
 from finance_monitor.db.models import EVENT_TYPES
 
 FRONTEND_ORIGINS = ["http://localhost:3000", "http://127.0.0.1:3000"]
+
+
+@lru_cache
+def overnight_order() -> list[str]:
+    """頁首隔夜摘要的顯示順序：seeds/overnight_assets.csv 的列順序。"""
+    from finance_monitor.universe import read_overnight_assets
+
+    try:
+        return [r["id"] for r in read_overnight_assets()]
+    except (OSError, ValueError):
+        return []
 
 
 def create_app(engine: Engine | None = None) -> FastAPI:
@@ -57,6 +69,7 @@ def create_app(engine: Engine | None = None) -> FastAPI:
         event_type: Annotated[list[str] | None, Query()] = None,
         min_confidence: Annotated[str | None, Query(pattern="^(high|medium|low)$")] = None,
         first_only: bool = False,
+        unreflected_only: bool = False,
     ) -> schemas.EventPage:
         if event_type and not set(event_type) <= set(EVENT_TYPES):
             raise HTTPException(422, f"事件類型只能是 {', '.join(EVENT_TYPES)}")
@@ -68,6 +81,7 @@ def create_app(engine: Engine | None = None) -> FastAPI:
             event_types=event_type,
             min_confidence=min_confidence,
             first_only=first_only,
+            unreflected_only=unreflected_only,
         )
 
     @app.get("/api/events/{event_id}", response_model=schemas.EventDetail)
@@ -87,6 +101,10 @@ def create_app(engine: Engine | None = None) -> FastAPI:
         if page is None:
             raise HTTPException(404, "沒有這個標的")
         return page
+
+    @app.get("/api/overnight", response_model=schemas.Overnight)
+    def get_overnight(s: SessionDep) -> schemas.Overnight:
+        return queries.overnight(s, overnight_order())
 
     @app.get("/api/calendar", response_model=list[schemas.CalendarItem])
     def get_calendar(

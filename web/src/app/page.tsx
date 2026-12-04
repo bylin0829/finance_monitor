@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { api } from "@/lib/api";
-import { EVENT_TYPES, taipeiTime } from "@/lib/format";
-import type { EventPage, Status } from "@/lib/types";
+import { EVENT_TYPES, pct, taipeiTime, tone } from "@/lib/format";
+import type { EventPage, Overnight, Status } from "@/lib/types";
 import EventMeta from "@/components/EventMeta";
 import ErrorBox from "@/components/ErrorBox";
 import ImpactTable from "@/components/ImpactTable";
@@ -15,23 +15,54 @@ function list(value: string | string[] | undefined): string[] {
   return Array.isArray(value) ? value : [value];
 }
 
-/** 事件流（spec「畫面規劃」1）：依時間排列的事件卡片，每張列出前 5 檔受影響個股。 */
+function OvernightSummary({ overnight }: { overnight: Overnight }) {
+  if (!overnight.taken_at) {
+    return <p className="muted">還沒有隔夜快照（排程每天台北 08:45 抓）。</p>;
+  }
+  return (
+    <div className="card">
+      <div className="meta">
+        <span>隔夜摘要</span>
+        <span>{taipeiTime(overnight.taken_at)} 快照</span>
+      </div>
+      <div className="overnight">
+        {overnight.quotes.map((q) => (
+          <span key={q.asset_id}>
+            <span className="name">{q.name}</span>
+            {q.last_price.toLocaleString("zh-TW", { maximumFractionDigits: 2 })}{" "}
+            <span className={tone(q.change)}>{pct(q.change, 2)}</span>
+          </span>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+/** 事件流（spec「畫面規劃」1）：依時間排列的事件卡片，每張列出前 5 檔受影響個股。
+ *  頁首是最近一次隔夜快照（台指期夜盤、ADR、費半、那斯達克、新台幣）。 */
 export default async function EventFeed({ searchParams }: { searchParams: Search }) {
   const sp = await searchParams;
   const types = list(sp.event_type);
   const minConfidence = typeof sp.min_confidence === "string" ? sp.min_confidence : "";
   const firstOnly = sp.first_only === "true";
+  const unreflectedOnly = sp.unreflected_only === "true";
   const offset = Number(sp.offset ?? 0) || 0;
 
   const params = new URLSearchParams({ limit: String(PAGE_SIZE), offset: String(offset) });
   types.forEach((t) => params.append("event_type", t));
   if (minConfidence) params.set("min_confidence", minConfidence);
   if (firstOnly) params.set("first_only", "true");
+  if (unreflectedOnly) params.set("unreflected_only", "true");
 
   let page: EventPage;
   let status: Status | null = null;
+  let overnight: Overnight;
   try {
-    [page, status] = await Promise.all([api.events(params), api.status()]);
+    [page, status, overnight] = await Promise.all([
+      api.events(params),
+      api.status(),
+      api.overnight(),
+    ]);
   } catch (error) {
     return <ErrorBox error={error} />;
   }
@@ -56,6 +87,8 @@ export default async function EventFeed({ searchParams }: { searchParams: Search
           <span>計分 {status.model_version}</span>
         </p>
       )}
+
+      <OvernightSummary overnight={overnight} />
 
       <form className="filters" method="get">
         <fieldset>
@@ -82,6 +115,15 @@ export default async function EventFeed({ searchParams }: { searchParams: Search
         <label>
           <input type="checkbox" name="first_only" value="true" defaultChecked={firstOnly} />{" "}
           只看首發
+        </label>
+        <label title="最近 7 天、前 5 檔裡有隔夜行情還沒往判斷方向動的個股">
+          <input
+            type="checkbox"
+            name="unreflected_only"
+            value="true"
+            defaultChecked={unreflectedOnly}
+          />{" "}
+          只看尚未反映
         </label>
         <button type="submit">篩選</button>
       </form>

@@ -15,7 +15,7 @@ function Scenario({ title, items }: { title: string; items: ScenarioItem[] }) {
             <Link href={`/stocks/${encodeURIComponent(s.asset_id)}`}>
               {s.code} {s.name}
             </Link>{" "}
-            <span className="muted">{s.path_explain}</span>
+            <span className="muted">{s.path_explain.split("；")[0]}</span>
           </div>
         ))
       ) : (
@@ -25,7 +25,8 @@ function Scenario({ title, items }: { title: string; items: ScenarioItem[] }) {
   );
 }
 
-/** 行事曆（spec「畫面規劃」4）：未來 7 天的排定事件、共識與前值，以及高於／低於預期的劇本。 */
+/** 行事曆（spec「畫面規劃」4）：未來 7 天的排定事件、共識與前值，以及高於／低於預期的劇本
+ *  （系統依指標的預設因子或財報公司的圖譜邊算出，scenarios.py）。 */
 export default async function Calendar() {
   let items: CalendarItem[];
   try {
@@ -61,12 +62,10 @@ export default async function Calendar() {
                 <span>前值 {c.previous ?? "—"}</span>
                 {c.actual !== null && <span>實際 {c.actual}</span>}
               </div>
-              {c.kind !== "earnings" && (
-                <div className="grid2" style={{ marginTop: 8 }}>
-                  <Scenario title="高於預期" items={c.above} />
-                  <Scenario title="低於預期" items={c.below} />
-                </div>
-              )}
+              <div className="grid2" style={{ marginTop: 8 }}>
+                <Scenario title={c.kind === "earnings" ? "財報優於預期" : "高於預期"} items={c.above} />
+                <Scenario title={c.kind === "earnings" ? "財報不如預期" : "低於預期"} items={c.below} />
+              </div>
             </div>
           ))}
         </section>

@@ -234,6 +234,28 @@ select {
   margin-top: 16px;
 }
 
+.reflect-mostly {
+  color: var(--muted);
+}
+.reflect-partial {
+  color: var(--text);
+}
+.reflect-not_yet {
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.overnight {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 18px;
+  font-size: 14px;
+}
+.overnight .name {
+  color: var(--muted);
+  margin-right: 4px;
+}
+
 .grid2 {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));

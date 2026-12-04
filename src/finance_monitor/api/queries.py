@@ -2,7 +2,7 @@
 
 - 事件流只列即時事件（ingest_mode = live）；回補事件只在回測裡用。
 - 一個事件有多個 model_version 的判斷時，顯示最新的那一版。
-- 已反映程度要等隔夜快照（overnight_snapshots）完成，在那之前是 None。
+- 已反映程度用隔夜快照與基準係數即時計算（reflection.py），沒有快照時是 None。
 """
 
 from collections import defaultdict
@@ -28,6 +28,7 @@ from finance_monitor.db.models import (
     FactorExposure,
     Impact,
     ImpactPath,
+    OvernightSnapshot,
     Price,
     Relation,
     Review,
@@ -36,11 +37,14 @@ from finance_monitor.exposures import usable_window_end
 from finance_monitor.graph import RELATION_NAMES
 from finance_monitor.impacts import AssetImpact, PathContribution, load_event, model_version
 from finance_monitor.ingest.calendar import INDICATORS
+from finance_monitor.reflection import Reflection, reflections
 
 CARD_IMPACTS = 5
 CONFIDENCE_RANK = {"low": 0, "medium": 1, "high": 2}
 STOCK_EVENT_DAYS = 90
 STOCK_PRICE_DAYS = 180
+# 「只看尚未反映」只看這幾天內的事件：更早的事件早就開盤反應過了
+UNREFLECTED_DAYS = 7
 SCENARIO_TOP = 5
 INDICATOR_NAMES = {ind.code: ind.name for ind in INDICATORS}
 
@@ -121,6 +125,19 @@ def _outcome(sample: Sample | None) -> schemas.Outcome | None:
     )
 
 
+def _reflection_out(r: Reflection | None, names: dict[str, str]) -> schemas.ReflectionOut | None:
+    if r is None:
+        return None
+    return schemas.ReflectionOut(
+        level=r.level,
+        implied=r.implied,
+        sigma=r.sigma,
+        regressor_id=r.regressor_id,
+        regressor_name=names.get(r.regressor_id, r.regressor_id),
+        taken_at=r.taken_at,
+    )
+
+
 def _review_out(r: Review | None) -> schemas.ReviewOut | None:
     if r is None:
         return None
@@ -163,6 +180,30 @@ def _cards(
         if shown.get(e.id)
     ]
     results = outcomes(session, cache, judged)
+    reflected = reflections(
+        session,
+        cache.get(session, {i.asset_id for rows in shown.values() for i in rows}),
+        [
+            (
+                e.id,
+                firsts[e.first_article_id].first_seen_at,
+                [(i.asset_id, i.direction) for i in shown[e.id]],
+            )
+            for e in ordered
+            if shown.get(e.id)
+        ],
+    )
+    regressor_names = (
+        dict(
+            session.execute(
+                select(Asset.id, Asset.name).where(
+                    Asset.id.in_({r.regressor_id for r in reflected.values()})
+                )
+            ).all()
+        )
+        if reflected
+        else {}
+    )
 
     cards = []
     for e in events:
@@ -190,6 +231,9 @@ def _cards(
                         score=i.score,
                         confidence=i.confidence,
                         path_explain=i.path_explain.split("；")[0],
+                        reflection=_reflection_out(
+                            reflected.get((e.id, i.asset_id)), regressor_names
+                        ),
                         outcome=_outcome(results.get((e.id, i.asset_id))),
                         paths=[
                             schemas.PathOut(
@@ -223,7 +267,11 @@ def event_page(
     event_types: list[str] | None = None,
     min_confidence: str | None = None,
     first_only: bool = False,
+    unreflected_only: bool = False,
+    now: datetime | None = None,
 ) -> schemas.EventPage:
+    """unreflected_only：只列前 5 檔裡有「尚未反映」的事件（最近 UNREFLECTED_DAYS 天）。
+    已反映程度要逐一計算，所以先算完再分頁。"""
     stmt = (
         select(Event)
         .join(Article, Article.id == Event.first_article_id)
@@ -237,6 +285,24 @@ def event_page(
         allowed = [c for c, r in CONFIDENCE_RANK.items() if r >= CONFIDENCE_RANK[min_confidence]]
         stmt = stmt.where(
             exists().where(Impact.event_id == Event.id, Impact.confidence.in_(allowed))
+        )
+    if unreflected_only:
+        since = (now or utc_now()) - timedelta(days=UNREFLECTED_DAYS)
+        recent = list(
+            session.scalars(
+                stmt.where(Article.first_seen_at >= since).order_by(
+                    Article.first_seen_at.desc(), Event.id.desc()
+                )
+            )
+        )
+        cards = [
+            c
+            for c in _cards(session, cache, recent, full=False)
+            if any(i.reflection and i.reflection.level == "not_yet" for i in c["impacts"])
+        ]
+        return schemas.EventPage(
+            events=[schemas.EventCard(**c) for c in cards[offset : offset + limit]],
+            total=len(cards),
         )
     total = session.scalar(select(func.count()).select_from(stmt.subquery()))
     events = list(
@@ -509,6 +575,37 @@ def calendar(
         )
         for c in rows
     ]
+
+
+# ---------- 隔夜摘要 ----------
+
+
+def overnight(session: Session, order: list[str] | None = None) -> schemas.Overnight:
+    """最近一批隔夜快照。order 是顯示順序（overnight_assets.csv 的列順序），不在裡面的排最後。"""
+    taken_at = session.scalar(select(func.max(OvernightSnapshot.taken_at)))
+    if taken_at is None:
+        return schemas.Overnight(taken_at=None, quotes=[])
+    rows = session.execute(
+        select(OvernightSnapshot, Asset.name)
+        .join(Asset, Asset.id == OvernightSnapshot.asset_id)
+        .where(OvernightSnapshot.taken_at == taken_at)
+    ).all()
+    rank = {asset_id: i for i, asset_id in enumerate(order or [])}
+    rows.sort(key=lambda r: (rank.get(r[0].asset_id, len(rank)), r[0].asset_id))
+    return schemas.Overnight(
+        taken_at=taken_at,
+        quotes=[
+            schemas.OvernightQuote(
+                asset_id=s.asset_id,
+                name=name,
+                last_price=s.last_price,
+                ref_close=s.ref_close,
+                change=s.last_price / s.ref_close - 1 if s.ref_close else None,
+                last_trade_at=s.last_trade_at,
+            )
+            for s, name in rows
+        ],
+    )
 
 
 # ---------- 覆核與狀態 ----------

@@ -1,0 +1,10 @@
+id,asset_type,code,name,market,timezone,source,source_code,note
+fut:TX,future,TX,台指期夜盤,TW,Asia/Taipei,taifex,TXF,期交所盤後交易時段，取成交量最大的月份；只在頁首顯示
+adr:TSM,,,,,,yahoo,TSM,含盤後；照抄隔夜基準的迴歸變數
+adr:UMC,,,,,,yahoo,UMC,含盤後；照抄隔夜基準的迴歸變數
+adr:ASX,,,,,,yahoo,ASX,含盤後；照抄隔夜基準的迴歸變數
+adr:CHT,,,,,,yahoo,CHT,含盤後；照抄隔夜基準的迴歸變數
+idx:SOX,,,,,,yahoo,^SOX,照抄隔夜基準的迴歸變數
+idx:NDX,,,,,,yahoo,^NDX,照抄隔夜基準的迴歸變數（日線來自 FRED，快照用 Yahoo 的同一指數）
+fut:NQ,future,NQ,那斯達克 100 期貨,US,America/New_York,yahoo,NQ=F,連續月；只在頁首顯示
+fx:USDTWD,,,,,,yahoo,TWD=X,美元兌新台幣的境外報價（日線是央行台北 16:00 匯率）；只在頁首顯示

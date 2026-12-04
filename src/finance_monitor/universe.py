@@ -8,6 +8,9 @@
   （type = company）。只供事件抽取辨識主角；要產生台股影響，還要在 relations.csv 建邊。
 - seeds/market_assets.csv：因子代理指標與隔夜指標（美債、匯率、油價、VIX、
   費半、滬深 300、SCFI、ADR），source／source_code 指定從哪裡抓。
+- seeds/overnight_assets.csv：每天 08:45 隔夜快照要抓的報價（ingest/overnight.py）。已在
+  market_assets.csv 的標的只填 id 與來源；只在快照出現的（台指期夜盤、那斯達克期貨）要填齊
+  標的欄位，由 universe-sync 寫入 assets。列的順序就是頁首的顯示順序。
 
 標的的變動要經過 git 才會生效（spec「已決定事項」2026-12-02）。
 """
@@ -33,9 +36,11 @@ COMPANIES_CSV = ROOT / "seeds" / "intl_companies.csv"
 TW_ALIASES_CSV = ROOT / "seeds" / "tw_aliases.csv"
 AGENCIES_CSV = ROOT / "seeds" / "agencies.csv"
 OTHER_COMPANIES_CSV = ROOT / "seeds" / "other_companies.csv"
+OVERNIGHT_ASSETS_CSV = ROOT / "seeds" / "overnight_assets.csv"
 ASSET_COLUMNS = ("id", "asset_type", "code", "name", "market", "timezone")
 TW_MARKETS = ("TWSE", "TPEx")
 MARKET_SOURCES = ("fred", "yahoo", "csindex", "cbc", "sse")
+OVERNIGHT_SOURCES = ("yahoo", "taifex")
 
 
 @dataclass(frozen=True)
@@ -86,6 +91,37 @@ def read_market_assets(path: Path = MARKET_ASSETS_CSV) -> list[dict[str, str]]:
             raise ValueError(
                 f"{path.name} 第 {i} 行：tw_asset_id 只用在 ADR，指向台股（tw:…）：{tw_asset_id}"
             )
+    return rows
+
+
+def read_overnight_assets(
+    path: Path = OVERNIGHT_ASSETS_CSV, known: set[str] | None = None
+) -> list[dict[str, str]]:
+    """隔夜快照的報價清單。known 是其他 CSV 已定義的標的 id（預設讀 tw_universe 與
+    market_assets）；不在裡面的列要填齊標的欄位，回傳時 new = "1"，由 universe-sync 寫入 assets。"""
+    if known is None:
+        known = {r["id"] for r in read_universe()} | {r["id"] for r in read_market_assets()}
+    with path.open(encoding="utf-8", newline="") as f:
+        rows = [{k: (v or "").strip() for k, v in row.items()} for row in csv.DictReader(f)]
+    seen: set[str] = set()
+    for i, row in enumerate(rows, start=2):
+        if not row.get("id") or not row.get("source") or not row.get("source_code"):
+            raise ValueError(f"{path.name} 第 {i} 行缺少 id、source 或 source_code")
+        if row["source"] not in OVERNIGHT_SOURCES:
+            raise ValueError(
+                f"{path.name} 第 {i} 行 source 必須是 {OVERNIGHT_SOURCES}：{row['source']}"
+            )
+        if row["id"] in seen:
+            raise ValueError(f"{path.name} 第 {i} 行 id 重複：{row['id']}")
+        seen.add(row["id"])
+        row["new"] = "" if row["id"] in known else "1"
+        if row["new"]:
+            missing = [c for c in ASSET_COLUMNS if not row.get(c)]
+            if missing:
+                raise ValueError(f"{path.name} 第 {i} 行是新的標的，缺少欄位：{missing}")
+            if row["asset_type"] not in ASSET_TYPES:
+                raise ValueError(f"{path.name} 第 {i} 行 asset_type 不合法：{row['asset_type']}")
+            ZoneInfo(row["timezone"])
     return rows
 
 

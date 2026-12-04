@@ -54,6 +54,24 @@ def _exposures_daily() -> None:
     baseline.daily_update()
 
 
+def _overnight_snapshot() -> None:
+    from finance_monitor.ingest.overnight import daily_snapshot
+
+    daily_snapshot()
+
+
+def _scenarios_daily() -> None:
+    from finance_monitor.scenarios import daily_update
+
+    daily_update()
+
+
+def _alerts_poll() -> None:
+    from finance_monitor.alerts import poll
+
+    poll()
+
+
 # 新聞輪詢器記得上次處理到哪裡，整個排程程序共用同一個
 _pollers: dict[str, object] = {}
 
@@ -149,11 +167,21 @@ JOBS: list[JobSpec] = [
     # 因子敏感度與照抄隔夜基準每月一版；每天檢查一次，月底過 10 天（等 FRED 補齊）才估。
     # 排在市場指標（UTC 22:30）之後：台北 07:30 = UTC 23:30
     JobSpec("exposures_daily", _exposures_daily, CronTrigger(hour=23, minute=30, timezone=UTC)),
+    # 行事曆劇本：排在行事曆、財報日與係數之後；台北 07:40 = UTC 23:40
+    JobSpec("scenarios_daily", _scenarios_daily, CronTrigger(hour=23, minute=40, timezone=UTC)),
+    # 隔夜快照：台股開盤前，台北 08:45 = UTC 00:45（同一個日期，所以 mon-fri 不用換算）
+    JobSpec(
+        "overnight_snapshot",
+        _overnight_snapshot,
+        CronTrigger(day_of_week="mon-fri", hour=0, minute=45, timezone=UTC),
+    ),
     # 延遲目標：IR／官方 RSS < 10 分鐘、GDELT < 30 分鐘（GDELT 每 15 分鐘出一檔）
     JobSpec("rss_poll", _rss_poll, IntervalTrigger(minutes=5, timezone=UTC)),
     JobSpec("gdelt_poll", _gdelt_poll, IntervalTrigger(minutes=5, timezone=UTC)),
     # 新聞 → 事件 → impacts：每 5 分鐘處理新進的新聞。實體字典在排程啟動時載入，改了字典要重啟排程
     JobSpec("events_poll", _events_poll, IntervalTrigger(minutes=5, timezone=UTC)),
+    # 警示：觀察清單的個股出現信心度高、新穎度 ≥ 0.8 的事件時寄 Email（沒設定 .env 時不做事）
+    JobSpec("alerts_poll", _alerts_poll, IntervalTrigger(minutes=5, timezone=UTC)),
 ]
 
 

@@ -26,6 +26,15 @@ export type Review = {
   created_at: string;
 };
 
+export type Reflection = {
+  level: "mostly" | "partial" | "not_yet";
+  implied: number;
+  sigma: number;
+  regressor_id: string;
+  regressor_name: string;
+  taken_at: string;
+};
+
 export type Path = {
   relation_type: string;
   source_id: string;
@@ -42,7 +51,7 @@ export type Impact = {
   score: number;
   confidence: "high" | "medium" | "low";
   path_explain: string;
-  reflected: string | null;
+  reflection: Reflection | null;
   outcome: Outcome | null;
   paths: Path[];
   review: Review | null;
@@ -143,6 +152,17 @@ export type CalendarItem = {
   above: ScenarioItem[];
   below: ScenarioItem[];
 };
+
+export type OvernightQuote = {
+  asset_id: string;
+  name: string;
+  last_price: number;
+  ref_close: number | null;
+  change: number | null;
+  last_trade_at: string | null;
+};
+
+export type Overnight = { taken_at: string | null; quotes: OvernightQuote[] };
 
 export type Status = {
   model_version: string;

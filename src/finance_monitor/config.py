@@ -22,6 +22,16 @@ class Settings(BaseSettings):
     anthropic_api_key: str | None = None
     extract_model: str | None = None
     extract_effort: str = "low"
+    # 警示（alerts.py）：觀察清單是台股代號，以逗號分隔；SMTP 沒設定時不寄
+    alert_watchlist: str = ""
+    alert_email_to: str | None = None
+    alert_email_from: str | None = None
+    smtp_host: str | None = None
+    smtp_port: int = 587
+    smtp_user: str | None = None
+    smtp_password: str | None = None
+    smtp_ssl: bool = False  # True：直接 SSL（通常是 465）；False：STARTTLS（通常是 587）
+    site_url: str = "http://localhost:3000"  # 警示信裡的連結
     log_level: str = "INFO"
 
 

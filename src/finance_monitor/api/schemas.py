@@ -27,6 +27,17 @@ class Outcome(BaseModel):
     overlap: bool  # 同一天還有其他事件影響這檔個股
 
 
+class ReflectionOut(BaseModel):
+    """已反映程度：反應日開盤前的隔夜快照 × 照抄隔夜基準係數（reflection.py）。"""
+
+    level: Literal["mostly", "partial", "not_yet"]
+    implied: float  # 隔夜隱含異常報酬
+    sigma: float  # 這檔個股日異常報酬的標準差
+    regressor_id: str
+    regressor_name: str
+    taken_at: datetime
+
+
 class ReviewOut(BaseModel):
     id: int
     verdict: Literal["agree", "disagree"]
@@ -50,7 +61,7 @@ class ImpactOut(BaseModel):
     score: float
     confidence: str
     path_explain: str  # 最主要的一條路徑
-    reflected: str | None = None  # 已反映程度：等隔夜快照完成後才有
+    reflection: ReflectionOut | None = None  # 沒有隔夜快照或基準係數時是 None
     outcome: Outcome | None = None
     paths: list[PathOut] = Field(default_factory=list)
     review: ReviewOut | None = None  # 最新的一筆覆核
@@ -177,6 +188,22 @@ class CalendarItem(BaseModel):
 class ReviewIn(BaseModel):
     verdict: Literal["agree", "disagree"]
     note: str | None = Field(default=None, max_length=1000)
+
+
+class OvernightQuote(BaseModel):
+    asset_id: str
+    name: str
+    last_price: float
+    ref_close: float | None
+    change: float | None  # last_price / ref_close − 1
+    last_trade_at: datetime | None
+
+
+class Overnight(BaseModel):
+    """最近一次隔夜快照（頁首的隔夜摘要）；還沒有快照時 taken_at 是 None。"""
+
+    taken_at: datetime | None
+    quotes: list[OvernightQuote]
 
 
 class Status(BaseModel):

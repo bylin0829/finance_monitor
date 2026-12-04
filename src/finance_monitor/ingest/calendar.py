@@ -9,7 +9,7 @@
 中國的 PMI、CPI、出口之後再做；大廠財報日在 earnings.py。
 
 同步規則：來源裡有、資料庫沒有的新增；未來的排程若來源已經沒有（改期），而且還沒有
-實際值、也沒有事件或劇本引用，就刪除。過去的排程一律保留。
+實際值、也沒有事件引用，就刪除（連同它的劇本）。過去的排程一律保留。
 """
 
 import html
@@ -49,19 +49,32 @@ class Indicator:
     ref: str = ""  # fred：release_id 與預期名稱；bea：比對 SUMMARY 的正規表示式
     local_time: time | None = None  # 來源只有日期時，用這個美東時間
     entity_id: str | None = None  # 財報日：公司實體
+    # 劇本用（scenarios.py）：「高於預期」時各因子的方向，最多 2 個（spec「因子層」）。
+    # 方向是起草的初始假設，回測後再調整
+    factors: tuple[tuple[str, int], ...] = ()
 
 
 GDP_RELEASE = r"^(GDP|Gross Domestic Product)\b(?!\s+(by|for)\b)"  # 排除各州、郡、波多黎各
 PCE_RELEASE = r"^Personal Income and Outlays\b"
 
+# 通膨與升息高於預期：利率上升、風險偏好下降；就業與景氣高於預期：利率上升，非農另看美元、
+# GDP 與 ISM 另看風險偏好上升
+INFLATION = (("US_RATE", 1), ("RISK", -1))
+
 INDICATORS: tuple[Indicator, ...] = (
-    Indicator("US_CPI", "data", "美國 CPI", "fred", "10:Consumer Price Index", time(8, 30)),
-    Indicator("US_NFP", "data", "美國非農就業", "fred", "50:Employment Situation", time(8, 30)),
-    Indicator("US_GDP", "data", "美國 GDP", "bea", GDP_RELEASE),
-    Indicator("US_PCE", "data", "美國 PCE（個人所得與支出）", "bea", PCE_RELEASE),
-    Indicator("US_ISM_MFG", "data", "美國 ISM 製造業指數", "ism_rule", "", time(10, 0)),
-    Indicator("FOMC", "central_bank", "FOMC 利率決策", "fomc", "", time(14, 0)),
-)
+    Indicator("US_CPI", "data", "美國 CPI", "fred", "10:Consumer Price Index", time(8, 30),
+              factors=INFLATION),
+    Indicator("US_NFP", "data", "美國非農就業", "fred", "50:Employment Situation", time(8, 30),
+              factors=(("US_RATE", 1), ("USD", 1))),
+    Indicator("US_GDP", "data", "美國 GDP", "bea", GDP_RELEASE,
+              factors=(("US_RATE", 1), ("RISK", 1))),
+    Indicator("US_PCE", "data", "美國 PCE（個人所得與支出）", "bea", PCE_RELEASE,
+              factors=INFLATION),
+    Indicator("US_ISM_MFG", "data", "美國 ISM 製造業指數", "ism_rule", "", time(10, 0),
+              factors=(("US_RATE", 1), ("RISK", 1))),
+    Indicator("FOMC", "central_bank", "FOMC 利率決策", "fomc", "", time(14, 0),
+              factors=INFLATION),
+)  # fmt: skip
 
 
 def at_new_york(day: date, local: time) -> datetime:
@@ -276,11 +289,13 @@ def sync_indicator(
     ]
     removed = 0
     if stale:
+        # 劇本是公布前算好的結果，排程改期時跟著刪；被事件引用的排程保留
         referenced = exists().where(Event.calendar_event_id == CalendarEvent.id)
-        has_scenario = exists().where(CalendarScenario.calendar_event_id == CalendarEvent.id)
-        result = session.execute(
-            delete(CalendarEvent).where(CalendarEvent.id.in_(stale), ~referenced, ~has_scenario)
+        removable = select(CalendarEvent.id).where(CalendarEvent.id.in_(stale), ~referenced)
+        session.execute(
+            delete(CalendarScenario).where(CalendarScenario.calendar_event_id.in_(removable))
         )
+        result = session.execute(delete(CalendarEvent).where(CalendarEvent.id.in_(removable)))
         removed = result.rowcount or 0
     return len(new), removed
 
