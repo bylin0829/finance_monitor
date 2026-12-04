@@ -126,8 +126,10 @@ def _events_poll() -> None:
             client, settings.extract_model, entities, effort=settings.extract_effort
         )
         _pollers["events"] = EventPipeline(engine, extractor, Embedder())
+    from finance_monitor.budget import Budget
+
     pipeline = _pollers["events"]
-    summary = pipeline.run()
+    summary = pipeline.run(budget=Budget.from_settings())
     if summary.event_ids:
         from finance_monitor.impacts import update_impacts
 

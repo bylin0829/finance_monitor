@@ -30,6 +30,7 @@ import numpy as np
 from sqlalchemy import Engine, func, select, tuple_, update
 from sqlalchemy.orm import Session
 
+from finance_monitor.budget import cost_usd
 from finance_monitor.db.models import Article, EventArticle, Extraction, LlmBatch, PipelineCursor
 from finance_monitor.db.session import write_session
 from finance_monitor.embedding import Embedder, embedding_text, from_bytes, to_bytes
@@ -290,6 +291,7 @@ class CollectSummary:
     retried: int = 0  # 第一次不合規則、即時重跑的
     input_tokens: int = 0
     output_tokens: int = 0
+    cost_usd: float = 0.0
 
 
 def collect(engine: Engine, extractor: Extractor) -> CollectSummary:
@@ -341,6 +343,9 @@ def collect(engine: Engine, extractor: Extractor) -> CollectSummary:
             summary.statuses[result.status] = summary.statuses.get(result.status, 0) + 1
             summary.input_tokens += result.usage.total_input
             summary.output_tokens += result.usage.output_tokens
+            # 重跑是即時呼叫：有重跑的整則用即時價格算（偏高，寧可提早停）
+            cost = cost_usd(result.usage, result.model, batch=result.attempts == 1)
+            summary.cost_usd += cost
             ok += 1
             rows.append(
                 {
@@ -353,6 +358,7 @@ def collect(engine: Engine, extractor: Extractor) -> CollectSummary:
                     "error": result.error,
                     "input_tokens": result.usage.total_input,
                     "output_tokens": result.usage.output_tokens,
+                    "cost_usd": cost,
                 }
             )
             if len(rows) >= CHUNK:

@@ -10,7 +10,9 @@ DEFAULT_DATABASE_URL = f"sqlite:///{(ROOT / 'data' / 'finance_monitor.db').as_po
 class Settings(BaseSettings):
     """從環境變數或專案根目錄的 .env 讀取設定。"""
 
-    model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
+    model_config = SettingsConfigDict(
+        env_file=".env", env_file_encoding="utf-8", extra="ignore", env_ignore_empty=True
+    )
 
     # SQLite 檔案；預設放在專案根目錄的 data/，不進版控
     database_url: str = DEFAULT_DATABASE_URL
@@ -22,6 +24,9 @@ class Settings(BaseSettings):
     anthropic_api_key: str | None = None
     extract_model: str | None = None
     extract_effort: str = "low"
+    # Claude API 月預算（美元，budget.py）：空白時不限制。回補只能用到「預算 − 保留額」
+    llm_monthly_budget_usd: float | None = None
+    llm_live_reserve_usd: float = 10.0
     # 警示（alerts.py）：觀察清單是台股代號，以逗號分隔；SMTP 沒設定時不寄
     alert_watchlist: str = ""
     alert_email_to: str | None = None
