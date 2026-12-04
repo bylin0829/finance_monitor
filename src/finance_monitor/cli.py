@@ -46,7 +46,7 @@ def db_check() -> None:
 @app.command("universe-sync")
 def universe_sync() -> None:
     """因子、30 家國際大廠、國家與機構、股票池的台股公司（含英文名稱）寫入 entities；
-    股票池與市場指標兩份 CSV 寫入 assets。"""
+    股票池、市場指標與隔夜快照（只在快照出現的標的）三份 CSV 寫入 assets。"""
     from sqlalchemy.orm import Session
 
     from finance_monitor.db import get_engine
@@ -56,6 +56,7 @@ def universe_sync() -> None:
         read_companies,
         read_market_assets,
         read_other_companies,
+        read_overnight_assets,
         read_tw_aliases,
         read_universe,
         sync_agencies,
@@ -67,18 +68,24 @@ def universe_sync() -> None:
     tw_rows, market_rows, companies = read_universe(), read_market_assets(), read_companies()
     agencies, tw_aliases = read_agencies(), read_tw_aliases()
     others = read_other_companies()
+    known = {r["id"] for r in tw_rows} | {r["id"] for r in market_rows}
+    overnight_rows = [
+        {c: r[c] for c in ("id", "asset_type", "code", "name", "market", "timezone")}
+        for r in read_overnight_assets(known=known)
+        if r["new"]
+    ]
     with Session(get_engine()) as session, session.begin():
         sync_factors(session)
         sync_companies(session, companies)
         sync_agencies(session, agencies)
         sync_agencies(session, others)
         tw_rows = sync_tw_companies(session, tw_rows, tw_aliases)
-        result = sync_assets(session, tw_rows + market_rows)
+        result = sync_assets(session, tw_rows + market_rows + overnight_rows)
     typer.echo(
         f"因子 {len(FACTORS)} 個；國際大廠 {len(companies)} 家（另 {len(others)} 家其他公司）；"
         f"國家與機構 {len(agencies)} 個；"
         f"台股 {len(tw_rows)} 個標的（{len(tw_aliases)} 家有英文名稱）、"
-        f"市場指標 {len(market_rows)} 個"
+        f"市場指標 {len(market_rows)} 個、只在隔夜快照的標的 {len(overnight_rows)} 個"
     )
     typer.echo(f"新增 {len(result.added)}、更新 {len(result.updated)}")
     if result.not_in_csv:
@@ -148,6 +155,35 @@ def market_prices(
         typer.echo(f"{asset_id}: 失敗 {error}", err=True)
     if summary.failed:
         raise typer.Exit(1)
+
+
+@app.command()
+def overnight() -> None:
+    """立刻抓一次隔夜快照（排程每天台北 08:45 抓；清單在 seeds/overnight_assets.csv）。"""
+    from finance_monitor.db import get_engine
+    from finance_monitor.ingest.overnight import take_snapshot
+
+    summary = take_snapshot(get_engine())
+    typer.echo(f"{summary.taken_at:%Y-%m-%d %H:%M} UTC：{summary.rows} 筆")
+    for asset_id, error in summary.failed.items():
+        typer.echo(f"{asset_id}: 失敗 {error}", err=True)
+    if summary.failed:
+        raise typer.Exit(1)
+
+
+@app.command()
+def scenarios() -> None:
+    """重算未來 8 天排定事件的劇本（高於／低於預期時受影響的個股；排程每天台北 07:40 跑）。"""
+    from finance_monitor.db import get_engine
+    from finance_monitor.scenarios import update_scenarios
+
+    summary = update_scenarios(get_engine())
+    typer.echo(
+        f"{summary.calendar_events} 個排程：{summary.written} 個情境有新版本、"
+        f"{summary.unchanged} 個不變"
+    )
+    if summary.empty:
+        typer.echo(f"沒有受影響個股：{'、'.join(summary.empty)}")
 
 
 @app.command("import-prices")

@@ -20,6 +20,7 @@ from finance_monitor.db.models import (
     EventEntity,
     FactorExposure,
     Impact,
+    OvernightSnapshot,
     Price,
     Review,
 )
@@ -157,7 +158,7 @@ def test_event_feed(seeded: dict, client: TestClient):
         "low",
     )
     assert impact["path_explain"] == "NVIDIA → 供應商 → 廣達（AI 伺服器）"
-    assert impact["paths"] == [] and impact["reflected"] is None
+    assert impact["paths"] == [] and impact["reflection"] is None
     outcome = impact["outcome"]
     assert outcome["day"] == seeded["days"][181].isoformat()
     assert outcome["car1"] is not None and outcome["baseline"] != 0 and not outcome["overlap"]
@@ -231,3 +232,73 @@ def test_calendar(seeded: dict, client: TestClient):
     assert (cpi["consensus"], cpi["previous"], cpi["event_id"]) == (0.3, 0.2, None)
     assert [s["code"] for s in cpi["above"]] == ["2382"] and cpi["below"] == []
     assert len(client.get("/api/calendar", params={"days": 31}).json()) == 3
+
+
+def test_reflection_and_overnight_summary(seeded: dict, client: TestClient, fresh_engine: Engine):
+    assert client.get("/api/overnight").json() == {"taken_at": None, "quotes": []}
+    days = seeded["days"]
+    # 第三個事件的反應日 days[181]：08:45 的快照算數，09:30 的在開盤後，不算
+    before_open = datetime.combine(days[181], datetime.min.time(), TAIPEI) + timedelta(
+        hours=8, minutes=45
+    )
+    after_open = before_open + timedelta(minutes=45)
+    with Session(fresh_engine) as session, session.begin():
+        session.add_all(
+            [
+                OvernightSnapshot(
+                    taken_at=before_open, asset_id="idx:SOX", last_price=210.0, ref_close=200.0
+                ),
+                OvernightSnapshot(
+                    taken_at=after_open, asset_id="idx:SOX", last_price=150.0, ref_close=200.0
+                ),
+                OvernightSnapshot(
+                    taken_at=after_open, asset_id="idx:NDX", last_price=300.0, ref_close=None
+                ),
+            ]
+        )
+    page = client.get("/api/events").json()
+    by_id = {e["id"]: e["impacts"][0] for e in page["events"]}
+    reflection = by_id[seeded["third"]]["reflection"]
+    assert reflection["regressor_id"] == "idx:SOX" and reflection["regressor_name"] == "idx:SOX"
+    assert reflection["implied"] == pytest.approx(0.4 * math.log(210 / 200))
+    expected = (
+        "mostly"
+        if reflection["implied"] >= reflection["sigma"]
+        else "partial"
+        if reflection["implied"] >= 0.1 * reflection["sigma"]
+        else "not_yet"
+    )
+    assert reflection["level"] == expected
+    # 前兩個事件的反應日 days[171] 開盤前沒有快照
+    assert by_id[seeded["first"]]["reflection"] is None
+
+    # 頁首：最近一批（開盤後那一批），沒有參考價的變動是 None
+    summary = client.get("/api/overnight").json()
+    assert datetime.fromisoformat(summary["taken_at"]) == after_open
+    quotes = {q["asset_id"]: q for q in summary["quotes"]}
+    assert quotes["idx:SOX"]["change"] == pytest.approx(-0.25)
+    assert quotes["idx:NDX"]["change"] is None
+    assert [q["asset_id"] for q in summary["quotes"]] == ["idx:SOX", "idx:NDX"]  # CSV 的順序
+
+
+def test_unreflected_only_filter(seeded: dict, client: TestClient, fresh_engine: Engine):
+    days = seeded["days"]
+    taken_at = datetime.combine(days[181], datetime.min.time(), TAIPEI) + timedelta(hours=8)
+    with Session(fresh_engine) as session, session.begin():
+        # 費半大跌：判斷是上漲，隔夜隱含的方向相反 → 尚未反映
+        session.add(
+            OvernightSnapshot(
+                taken_at=taken_at, asset_id="idx:SOX", last_price=150.0, ref_close=200.0
+            )
+        )
+    now = datetime.combine(days[181], datetime.min.time(), TAIPEI)
+    params = {"unreflected_only": True}
+    # 事件早於 7 天前：不列入
+    assert client.get("/api/events", params=params).json()["total"] == 0
+    from finance_monitor.api import queries
+    from finance_monitor.api.market import MarketCache
+
+    with Session(fresh_engine) as session:
+        page = queries.event_page(session, MarketCache(), unreflected_only=True, now=now)
+    assert [e.id for e in page.events] == [seeded["third"]]
+    assert page.events[0].impacts[0].reflection.level == "not_yet"

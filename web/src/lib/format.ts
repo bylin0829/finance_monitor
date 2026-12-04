@@ -34,6 +34,13 @@ export const BUCKETS: Record<string, string> = {
   intraday: "台股盤中",
 };
 
+/** 已反映程度：隔夜市場（照抄隔夜基準）隱含的方向與幅度，和判斷比較 */
+export const REFLECTION: Record<string, string> = {
+  mostly: "多半已反映",
+  partial: "部分反映",
+  not_yet: "尚未反映",
+};
+
 export const RELATIONS: Record<string, string> = {
   self: "自身",
   supplier: "供應商",

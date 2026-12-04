@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## 專案現況
 
-設計規格在 [docs/spec.md](docs/spec.md)，是唯一的依據：實作前先讀相關章節，實作與規格不一致時，先問使用者要改哪一邊。里程碑 1（資料基礎）與里程碑 2（知識圖譜與因子 v0）已完成；里程碑 3（事件抽取）的準確率已達標，測試集標註還待使用者確認。影響映射（系統架構第 3 階段，spec v0.16）已完成；里程碑 4（歷史回測，spec v0.17）的程式已完成，等回補 GDELT 新聞、抽取後跑回測。里程碑 5（網站 v1，spec v0.18）：後端 API 與前端四個頁面已完成；隔夜快照與已反映程度、行事曆劇本、警示還沒做。
+設計規格在 [docs/spec.md](docs/spec.md)，是唯一的依據：實作前先讀相關章節，實作與規格不一致時，先問使用者要改哪一邊。里程碑 1（資料基礎）與里程碑 2（知識圖譜與因子 v0）已完成；里程碑 3（事件抽取）的準確率已達標，測試集標註還待使用者確認。影響映射（系統架構第 3 階段，spec v0.16）已完成；里程碑 4（歷史回測，spec v0.17）的程式已完成，等回補 GDELT 新聞、抽取後跑回測。里程碑 5（網站 v1，spec v0.18–v0.19）：後端 API、前端四個頁面、隔夜快照與已反映程度、行事曆劇本已完成；警示還沒做。
 
 只在 Windows 本機執行，不用 Docker。技術選型：Python 3.12（uv 管理）+ APScheduler 做擷取與排程；SQLite（WAL 模式，檔案在 `data/`，不需要安裝資料庫服務；不要引入需要編譯的擴充）；SQLAlchemy 2 + Alembic；Claude API 做事件抽取；FastAPI 後端；Next.js 前端（`web/`，Node.js 22）。第一次安裝見 [docs/setup-windows.md](docs/setup-windows.md)。
 
@@ -24,6 +24,8 @@ uv run finance-monitor import-prices idx:SCFI scfi.csv # 匯入另外取得的�
 uv run finance-monitor news                           # 擷取一次新聞（GDELT 與 RSS；--only gdelt|rss）
 uv run finance-monitor calendar                       # 同步經濟行事曆排程（CPI、非農需要 FRED_API_KEY）
 uv run finance-monitor earnings                       # 同步 30 家國際大廠財報日（EDGAR 8-K 歷史＋Nasdaq 未來 60 天；歷史需要 CONTACT_EMAIL）
+uv run finance-monitor overnight                      # 立刻抓一次隔夜快照（排程每個交易日台北 08:45）
+uv run finance-monitor scenarios                      # 重算未來 8 天排定事件的劇本（排程每天台北 07:40）
 uv run finance-monitor index-weights                  # 期交所加權指數權重（只有最新一天，排程每天累積）
 uv run finance-monitor exposures                      # 估計因子敏感度與照抄隔夜基準係數（每月一版，補齊還沒估過的月份；約 10 秒）
 uv run finance-monitor extract-eval --model claude-haiku-5-5   # 用 100 則標註新聞評估事件抽取（--title-only 只給標題；需要 ANTHROPIC_API_KEY）
@@ -78,6 +80,9 @@ uv run alembic revision --autogenerate -m "說明"        # 改 models.py 後產
 - `src/finance_monitor/impacts.py`：影響映射（spec「個股映射」第三步 v0.16）。事件 → 圖譜路徑（主角、主題，經 `graph_paths`）與因子路徑（`usable_window_end` 當時的 ρ）→ 每檔標的的分數，寫入 `impacts`（加總）與 `impact_paths`（各路徑，回測依關係類型分組用；兩張表都只新增）。主題與因子路徑用 |surprise| × 事件方向，主角路徑用 surprise 本身。`compute_impacts` 不寫資料庫，回測直接呼叫（`graph="current"`／`"evidence"`）；回補事件不寫入 impacts。計分設定（權重、規則表、可信度係數等）的雜湊是 `model_version`，公式本身改了要把 `FORMULA_VERSION` 加一。信心度在回測完成前一律 low。
 - `src/finance_monitor/backtest.py`：歷史回測（spec「回測的實作」v0.17）。樣本是事件 × 標的 × 路徑組（加上 total），`reaction_day` 做台股時間對齊與新聞時間三組，`BaselineBook` 依版本快取基準係數（`baseline.predict_from`）。主要統計只用非盤中、非重疊、有基準預測的樣本，系統與基準在同一批上比較。開盤後漂移用 `abnormal.load_abnormal_returns(..., with_open=True)` 的開盤到收盤異常報酬。
 - `src/finance_monitor/ingest/gdelt.py` 的 `GdeltBackfill`：GKG 原始檔回補，多執行緒下載、主執行緒以日為單位寫入，進度記在 `data/gdelt_backfill_done.txt`。回補新聞 ingest_mode = backfill、first_seen_at = GDELT 收錄時間（`store_articles(first_seen_at=None)`）；即時輪詢只看 live 的新聞。
+- `seeds/overnight_assets.csv`、`src/finance_monitor/ingest/overnight.py`：隔夜快照（spec v0.19）。已在 market_assets.csv 的標的只填 id 與來源，只在快照出現的（台指期夜盤 fut:TX、那斯達克期貨 fut:NQ）要填齊標的欄位，由 `universe-sync` 寫入 assets；列的順序是頁首的顯示順序。迴歸變數的 ref_close 和基準係數的時間對齊相同（「日期早於前一個台股交易日」的最後一筆收盤），前一個台股交易日取夜盤所屬的交易日與 prices 最後一天中較晚的。期交所夜盤用 `ThrottledClient.post_json`。
+- `src/finance_monitor/reflection.py`：已反映程度（mostly／partial／not_yet），畫面即時計算、不寫入資料庫。用事件之後、反應日開盤前的最後一批快照，β 取 baseline（|t| 最大的指標），σ 取反應日前 250 天的日異常報酬。
+- `src/finance_monitor/scenarios.py`：行事曆劇本。總經用 `ingest/calendar.py` 的 `Indicator.factors`（「高於預期」的方向，起草的，最多 2 個），財報走圖譜；結果不變時不寫入。`calendar_scenarios` 是快取，排程改期時連同劇本刪除（`sync_indicator`）。
 - `src/finance_monitor/api/`：網站後端（spec「網站 v1 的實作」v0.18）。`app.py` 的 `create_app(engine)` 建立 FastAPI（測試傳入暫存資料庫），`queries.py` 是各頁的查詢，`schemas.py` 是回應格式（前端 `web/src/lib/types.ts` 要跟著改）。事後走勢經過 `market.py` 的 `outcomes`，和回測共用 `backtest.SampleBuilder`；`MarketCache` 依行情與係數的版本快取異常報酬。唯一的寫入是 reviews。
 - `web/`：Next.js（App Router）前端，頁面是伺服器元件、每次向後端取最新資料（`src/lib/api.ts`，後端位址用 `NEXT_PUBLIC_API_BASE`）；只有同意／不同意按鈕是客戶端元件，直接 POST 到後端（後端的 CORS 只允許 localhost:3000）。不用 UI 套件，線圖是手寫的 SVG。介面文字不用「買進」「賣出」「目標價」，頁尾有非投資建議的說明。
 - `src/finance_monitor/ingest/tw_sources.py`：證交所與櫃買中心的介面與解析。欄位一律依名稱取值（兩個交易所都改過欄位）。證交所限速每 3 秒一個請求，不要調快，否則會被暫時封鎖 IP。

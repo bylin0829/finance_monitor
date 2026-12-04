@@ -1,9 +1,18 @@
 import Link from "next/link";
 import type { Impact } from "@/lib/types";
-import { CONFIDENCE, arrow, pct, tone, verdictOf } from "@/lib/format";
+import { CONFIDENCE, REFLECTION, arrow, pct, taipeiTime, tone, verdictOf } from "@/lib/format";
 import ReviewButtons from "./ReviewButtons";
 
-/** 受影響個股：方向、信心度、理由、事後的 1 日異常報酬與「照抄隔夜」基準。 */
+function reflectionTitle(i: Impact): string | undefined {
+  const r = i.reflection;
+  if (!r) return "反應日開盤前沒有隔夜快照或基準係數";
+  return (
+    `隔夜隱含異常報酬 ${pct(r.implied, 2)}（${r.regressor_name}），` +
+    `這檔個股日異常報酬的標準差 ${pct(r.sigma, 2)}；快照 ${taipeiTime(r.taken_at)}`
+  );
+}
+
+/** 受影響個股：方向、信心度、理由、已反映程度、事後的 1 日異常報酬與「照抄隔夜」基準。 */
 export default function ImpactTable({
   impacts,
   detailed = false,
@@ -23,6 +32,7 @@ export default function ImpactTable({
           <th className="num">分數</th>
           <th>信心度</th>
           <th>理由</th>
+          <th title="反應日開盤前的隔夜行情，是否已經往判斷的方向動了">已反映</th>
           <th className="num" title="反應日的異常報酬">1 日</th>
           {detailed && (
             <>
@@ -58,6 +68,10 @@ export default function ImpactTable({
                     ))
                   : i.path_explain}
                 {o?.overlap && <div className="muted">同一天還有其他事件影響這檔個股</div>}
+              </td>
+              <td className={i.reflection ? `reflect-${i.reflection.level}` : "muted"}
+                  title={reflectionTitle(i)}>
+                {i.reflection ? REFLECTION[i.reflection.level] : "—"}
               </td>
               <td className={`num ${verdictOf(i.direction, o?.car1)}`}>{pct(o?.car1)}</td>
               {detailed && (

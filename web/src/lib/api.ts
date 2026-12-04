@@ -1,6 +1,14 @@
 // 後端 API（uv run finance-monitor serve）。頁面在伺服器端取資料，每次都拿最新的。
 
-import type { CalendarItem, EventDetail, EventPage, Asset, StockPage, Status } from "./types";
+import type {
+  Asset,
+  CalendarItem,
+  EventDetail,
+  EventPage,
+  Overnight,
+  StockPage,
+  Status,
+} from "./types";
 
 export const API_BASE = process.env.NEXT_PUBLIC_API_BASE ?? "http://127.0.0.1:8000";
 
@@ -29,6 +37,7 @@ async function get<T>(path: string, params?: URLSearchParams): Promise<T> {
 
 export const api = {
   status: () => get<Status>("/api/status"),
+  overnight: () => get<Overnight>("/api/overnight"),
   events: (params: URLSearchParams) => get<EventPage>("/api/events", params),
   event: (id: string) => get<EventDetail>(`/api/events/${id}`),
   assets: (q?: string) =>

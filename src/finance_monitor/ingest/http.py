@@ -61,7 +61,13 @@ class ThrottledClient:
     def get_bytes(self, url: str, params: dict[str, str] | None = None) -> bytes:
         return self._get(url, params or {}, mode="bytes")
 
-    def _get(self, url: str, params: dict[str, str], *, mode: str) -> Any:
+    def post_json(self, url: str, body: dict[str, Any]) -> dict[str, Any]:
+        """POST JSON、回應也是 JSON 物件（例：期交所的即時行情介面）。"""
+        return self._get(url, {}, mode="json", body=body)
+
+    def _get(
+        self, url: str, params: dict[str, str], *, mode: str, body: dict[str, Any] | None = None
+    ) -> Any:
         last_error: Exception | None = None
         for attempt in range(self.retries + 1):
             if attempt:
@@ -71,7 +77,10 @@ class ThrottledClient:
             self._wait_turn()
             try:
                 # params 為空時不要傳：httpx 會用空的 params 取代網址裡原有的查詢字串
-                response = self._client.get(url, params=params or None)
+                if body is not None:
+                    response = self._client.post(url, json=body)
+                else:
+                    response = self._client.get(url, params=params or None)
                 if response.status_code == 404:
                     raise NotFoundError(f"{url} 不存在（404）")
                 response.raise_for_status()
