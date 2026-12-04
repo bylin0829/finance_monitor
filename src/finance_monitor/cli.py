@@ -186,6 +186,33 @@ def scenarios() -> None:
         typer.echo(f"沒有受影響個股：{'、'.join(summary.empty)}")
 
 
+@app.command()
+def alerts(
+    dry_run: Annotated[
+        bool, typer.Option("--dry-run", help="只顯示信件內容，不寄、不記錄")
+    ] = False,
+    test: Annotated[bool, typer.Option("--test", help="寄一封測試信，確認 SMTP 設定")] = False,
+) -> None:
+    """寄出還沒通知過的警示（觀察清單、信心度高、新穎度 ≥ 0.8；排程每 5 分鐘跑）。"""
+    from finance_monitor.alerts import run_alerts, send_test
+    from finance_monitor.config import get_settings
+    from finance_monitor.db import get_engine
+
+    settings = get_settings()
+    if test:
+        typer.echo(f"測試信已寄到 {send_test(settings)}")
+        return
+    summary = run_alerts(get_engine(), settings, dry_run=dry_run)
+    if summary.skipped:
+        typer.echo(f"沒有寄出：{summary.skipped}", err=True)
+    if summary.preview:
+        subject, body = summary.preview
+        typer.echo(f"{subject}\n\n{body}")
+    typer.echo(
+        f"觀察 {len(summary.asset_ids)} 檔；待通知 {summary.pending} 則，寄出 {summary.sent} 則"
+    )
+
+
 @app.command("import-prices")
 def import_prices(
     asset_id: Annotated[str, typer.Argument(help="assets.id，例如 idx:SCFI")],

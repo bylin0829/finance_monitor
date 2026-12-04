@@ -66,6 +66,12 @@ def _scenarios_daily() -> None:
     daily_update()
 
 
+def _alerts_poll() -> None:
+    from finance_monitor.alerts import poll
+
+    poll()
+
+
 # 新聞輪詢器記得上次處理到哪裡，整個排程程序共用同一個
 _pollers: dict[str, object] = {}
 
@@ -174,6 +180,8 @@ JOBS: list[JobSpec] = [
     JobSpec("gdelt_poll", _gdelt_poll, IntervalTrigger(minutes=5, timezone=UTC)),
     # 新聞 → 事件 → impacts：每 5 分鐘處理新進的新聞。實體字典在排程啟動時載入，改了字典要重啟排程
     JobSpec("events_poll", _events_poll, IntervalTrigger(minutes=5, timezone=UTC)),
+    # 警示：觀察清單的個股出現信心度高、新穎度 ≥ 0.8 的事件時寄 Email（沒設定 .env 時不做事）
+    JobSpec("alerts_poll", _alerts_poll, IntervalTrigger(minutes=5, timezone=UTC)),
 ]
 
 
