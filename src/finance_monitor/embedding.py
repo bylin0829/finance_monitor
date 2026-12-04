@@ -52,5 +52,9 @@ class Embedder:
             from fastembed import TextEmbedding
 
             CACHE_DIR.mkdir(parents=True, exist_ok=True)
-            self._model = TextEmbedding(self.model_name, cache_dir=str(CACHE_DIR))
+            # 關掉 onnxruntime 的 CPU 記憶體池：標題長度不一，每遇到新的輸入形狀記憶體池就再長，
+            # 回補幾十萬則時會長到 10 GB 以上（2026-12-04 實測）；關掉後速度差不多
+            self._model = TextEmbedding(
+                self.model_name, cache_dir=str(CACHE_DIR), enable_cpu_mem_arena=False
+            )
         return normalize(np.array(list(self._model.embed(texts))))
