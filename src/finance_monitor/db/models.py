@@ -204,6 +204,8 @@ class Extraction(Base):
     event_id: Mapped[int | None] = mapped_column(ForeignKey("events.id"), index=True)
     input_tokens: Mapped[int | None] = mapped_column(Integer)
     output_tokens: Mapped[int | None] = mapped_column(Integer)
+    # 這次呼叫的費用（美元，budget.cost_usd 依當時的價格算）；月預算用它加總
+    cost_usd: Mapped[float | None] = mapped_column(Double)
     created_at: Mapped[datetime] = _created_at()
 
 

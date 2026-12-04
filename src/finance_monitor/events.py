@@ -33,6 +33,7 @@ import numpy as np
 from sqlalchemy import Engine, exists, func, select
 from sqlalchemy.orm import Session
 
+from finance_monitor.budget import Budget, cost_usd
 from finance_monitor.clock import utc_now
 from finance_monitor.db.models import (
     Article,
@@ -170,11 +171,17 @@ class EventPipeline:
         limit: int | None = None,
         backfill: bool = False,
         progress: Callable[[ProcessSummary], None] | None = None,
+        budget: Budget | None = None,
     ) -> ProcessSummary:
-        """處理還沒處理的新聞（最多 limit 則）。backfill 時處理回補的新聞。"""
+        """處理還沒處理的新聞（最多 limit 則）。backfill 時處理回補的新聞。
+        有 budget 時，本月預算用完就停（每 CHUNK 則檢查一次）。"""
         since = None if backfill else (now or utc_now()) - LIVE_LOOKBACK
         summary = ProcessSummary()
         while summary.error is None and (limit is None or summary.processed < limit):
+            if budget is not None and not budget.live_allowed(self.engine, self.extractor.model):
+                summary.error = "本月 Claude API 預算已用完，等下個月再處理"
+                log.warning(summary.error)
+                break
             size = CHUNK if limit is None else min(CHUNK, limit - summary.processed)
             with Session(self.engine, expire_on_commit=False) as session:
                 pending = self._pending(session, since, size)
@@ -269,6 +276,7 @@ class EventPipeline:
                     event_id=event_id,
                     input_tokens=result.usage.total_input,
                     output_tokens=result.usage.output_tokens,
+                    cost_usd=cost_usd(result.usage, result.model),
                 )
             )
         if result.status == "ok":

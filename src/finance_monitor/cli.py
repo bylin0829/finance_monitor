@@ -427,12 +427,13 @@ def events(
 ) -> None:
     """把還沒處理的即時新聞（72 小時內）聚類並抽取成事件，新事件接著算 impacts。
     回補的新聞用 events-backfill。"""
+    from finance_monitor.budget import Budget
     from finance_monitor.db import get_engine
     from finance_monitor.embedding import Embedder
     from finance_monitor.events import EventPipeline
 
     pipeline = EventPipeline(get_engine(), _extractor(model, None), Embedder())
-    summary = pipeline.run(limit=limit)
+    summary = pipeline.run(limit=limit, budget=Budget.from_settings())
     typer.echo(
         f"處理 {summary.processed} 則：新事件 {summary.events}、重複 {summary.duplicates}、"
         f"無關 {summary.irrelevant}、不合格式 {summary.invalid}、拒答 {summary.refused}；"
@@ -465,10 +466,13 @@ def events_backfill(
     import time as time_module
 
     from finance_monitor import backfill_events as bf
+    from finance_monitor.budget import Budget
+    from finance_monitor.clock import TAIPEI, utc_now
     from finance_monitor.db import get_engine
     from finance_monitor.embedding import Embedder
 
     engine = get_engine()
+    budget = Budget.from_settings()
     until = bf.backfill_until()
     if until is None:
         typer.echo("新聞回補還沒有完成任何一天（data/gdelt_backfill_done.txt）", err=True)
@@ -481,6 +485,8 @@ def events_backfill(
         f"（其中 {in_flight:,} 則已在批次裡）。重複報導不呼叫 LLM，其餘用 {extractor.model} 的"
         " Message Batches 抽取"
     )
+    if budget is not None:
+        typer.echo(budget.status(engine, extractor.model).describe())
     if pending - in_flight > 0 and not yes:
         typer.confirm("要開始送出批次（呼叫 Claude API）嗎？", abort=True)
 
@@ -497,12 +503,19 @@ def events_backfill(
             f"加入既有事件 {built.attached:,}"
         )
         until = bf.backfill_until() or until  # 新聞回補可能又完成了幾天
+        round_limit = limit
+        out_of_budget = False
+        if budget is not None:
+            allowed = budget.backfill_requests(engine, extractor.model)
+            out_of_budget = allowed == 0
+            round_limit = allowed if limit is None else min(limit, allowed)
+            typer.echo(budget.status(engine, extractor.model).describe())
         submitted = bf.submit(
             engine,
             extractor,
             embedder,
             until=until,
-            limit=limit,
+            limit=round_limit,
             progress=lambda s: typer.echo(
                 f"  已看 {s.articles:,} 則：重複 {s.duplicates:,}、送出 {s.submitted:,}"
             ),
@@ -515,6 +528,14 @@ def events_backfill(
         if not wait:
             break
         pending, in_flight = bf.pending_count(engine, until)
+        if out_of_budget and in_flight == 0:
+            resets_at = budget.status(engine, extractor.model).resets_at
+            typer.echo(
+                f"Claude API 預算已用完，等到 {resets_at.astimezone(TAIPEI):%Y-%m-%d %H:%M}（台北）"
+                "額度重置後接著做"
+            )
+            time_module.sleep(max(0.0, (resets_at - utc_now()).total_seconds()) + 120)
+            continue
         if pending == 0 and in_flight == 0 and bf.unbuilt_ok(engine) == 0:
             typer.echo("全部做完了")
             break
