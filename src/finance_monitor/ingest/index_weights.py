@@ -11,9 +11,9 @@ from datetime import date
 
 from sqlalchemy import Engine, select
 from sqlalchemy.dialects.sqlite import insert
-from sqlalchemy.orm import Session
 
 from finance_monitor.db.models import Asset, IndexWeight
+from finance_monitor.db.session import write_session
 from finance_monitor.ingest.http import ThrottledClient
 from finance_monitor.ingest.tw_prices import INDEX_ASSET_IDS, TWSE
 from finance_monitor.ingest.tw_sources import FormatError
@@ -64,7 +64,7 @@ class TaifexWeightSource:
 
 def store_snapshot(engine: Engine, snapshot: WeightSnapshot) -> int:
     """寫入股票池裡的上市個股；同一天已經有的不覆蓋。回傳新寫入的筆數。"""
-    with Session(engine) as session, session.begin():
+    with write_session(engine) as session, session.begin():
         codes = dict(
             session.execute(
                 select(Asset.code, Asset.id).where(

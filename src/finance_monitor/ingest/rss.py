@@ -22,10 +22,10 @@ from pathlib import Path
 
 import feedparser
 from sqlalchemy import Engine
-from sqlalchemy.orm import Session
 
 from finance_monitor.clock import utc_now
 from finance_monitor.config import ROOT
+from finance_monitor.db.session import write_session
 from finance_monitor.ingest.http import FetchError, ThrottledClient
 from finance_monitor.ingest.news import (
     RawArticle,
@@ -150,7 +150,7 @@ class RssPoller:
                 log.warning("RSS %s 失敗：%s", feed.id, exc)
                 summary.failed[feed.id] = str(exc)
                 continue
-            with Session(self.engine) as session, session.begin():
+            with write_session(self.engine) as session, session.begin():
                 summary.added[feed.id] = store_articles(session, articles, first_seen_at=utc_now())
         log.info(
             "RSS：%d 個 feed 新增 %d 則，失敗 %d 個",

@@ -7,6 +7,8 @@ from finance_monitor.db.types import UTCDateTime
 # spec「資料庫結構」一節列出的資料表
 SPEC_TABLES = {
     "alerts",
+    "llm_batches",
+    "pipeline_cursors",
     "articles",
     "events",
     "event_articles",

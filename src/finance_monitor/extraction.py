@@ -58,6 +58,13 @@ class Usage:
         return self.input_tokens + self.cache_read_tokens + self.cache_write_tokens
 
 
+@dataclass(frozen=True)
+class PreparedArticle:
+    user_text: str
+    candidate_ids: frozenset[str]
+    input_mode: str  # full：標題＋摘要；title：只有標題
+
+
 @dataclass
 class ExtractionResult:
     status: str  # ok、irrelevant、invalid、refused
@@ -156,9 +163,9 @@ class Extractor:
         self.schema = output_schema(self.themes)
         self.prompt_version = prompt_version(self.themes)
 
-    def _call(self, user_text: str, usage: Usage) -> tuple[str, str | None, str]:
-        """回傳（stop_reason, 文字輸出, 實際回應的模型）。API 錯誤直接往外丟。"""
-        kwargs: dict[str, Any] = {
+    def request_params(self, user_text: str) -> dict[str, Any]:
+        """一則新聞的請求內容（即時呼叫與 Message Batches 共用；fallback 另外加）。"""
+        return {
             "model": self.model,
             "max_tokens": MAX_TOKENS,
             # 系統提示每則新聞都一樣，快取起來
@@ -171,18 +178,25 @@ class Extractor:
                 "format": {"type": "json_schema", "schema": self.schema},
             },
         }
-        if self.model in FALLBACK_MODELS:
-            kwargs["betas"] = [FALLBACK_BETA]
-            kwargs["fallbacks"] = "default"
-        response = self.client.beta.messages.create(**kwargs)
+
+    @staticmethod
+    def read_response(response: Any, usage: Usage) -> tuple[str, str | None, str]:
+        """回傳（stop_reason, 文字輸出, 實際回應的模型）。"""
         usage.add(response.usage)
         text = next((b.text for b in response.content if b.type == "text"), None)
         return response.stop_reason, text, response.model
 
-    def extract(self, article: ArticleInput, *, title_only: bool = False) -> ExtractionResult:
+    def _call(self, user_text: str, usage: Usage) -> tuple[str, str | None, str]:
+        """即時呼叫。API 錯誤直接往外丟。"""
+        kwargs = self.request_params(user_text)
+        if self.model in FALLBACK_MODELS:
+            kwargs["betas"] = [FALLBACK_BETA]
+            kwargs["fallbacks"] = "default"
+        return self.read_response(self.client.beta.messages.create(**kwargs), usage)
+
+    def prepare(self, article: ArticleInput, *, title_only: bool = False) -> PreparedArticle:
         summary = None if title_only else article.summary
         candidates = self.entities.candidates(article.title, summary)
-        candidate_ids = {c.id for c in candidates}
         published = f"{article.published_at:%Y-%m-%d %H:%M} UTC" if article.published_at else ""
         user_text = format_article(
             source_label(article.source),
@@ -191,15 +205,32 @@ class Extractor:
             [c.label() for c in candidates],
             published,
         )
+        return PreparedArticle(
+            user_text=user_text,
+            candidate_ids=frozenset(c.id for c in candidates),
+            input_mode="title" if title_only or not article.summary else "full",
+        )
+
+    def extract(self, article: ArticleInput, *, title_only: bool = False) -> ExtractionResult:
+        return self.complete(self.prepare(article, title_only=title_only))
+
+    def complete(self, prepared: PreparedArticle, first: Any | None = None) -> ExtractionResult:
+        """檢查輸出、不合規則時帶著錯誤說明即時重跑一次。first 是已經拿到的第一次回應
+        （Message Batches 的結果）；沒有時第一次也即時呼叫。"""
         result = ExtractionResult(
             status="invalid",
-            input_mode="title" if title_only or not article.summary else "full",
-            candidates=sorted(candidate_ids),
+            input_mode=prepared.input_mode,
+            candidates=sorted(prepared.candidate_ids),
         )
         feedback = ""
         for attempt in (1, 2):
             result.attempts = attempt
-            stop_reason, text, result.model = self._call(user_text + feedback, result.usage)
+            if attempt == 1 and first is not None:
+                stop_reason, text, result.model = self.read_response(first, result.usage)
+            else:
+                stop_reason, text, result.model = self._call(
+                    prepared.user_text + feedback, result.usage
+                )
             if stop_reason == "refusal":
                 result.status, result.error = "refused", "模型拒答"
                 return result
@@ -209,7 +240,7 @@ class Extractor:
             else:
                 try:
                     result.raw = json.loads(text)
-                    result.output, errors = validate(result.raw, candidate_ids)
+                    result.output, errors = validate(result.raw, set(prepared.candidate_ids))
                 except (json.JSONDecodeError, KeyError, TypeError) as exc:
                     errors = [f"無法解析輸出：{exc}"]
             if not errors:

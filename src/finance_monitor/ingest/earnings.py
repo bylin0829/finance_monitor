@@ -14,9 +14,9 @@ import logging
 from datetime import UTC, date, datetime, time, timedelta
 
 from sqlalchemy import Engine
-from sqlalchemy.orm import Session
 
 from finance_monitor.clock import utc_now
+from finance_monitor.db.session import write_session
 from finance_monitor.ingest.calendar import (
     NEW_YORK,
     SUPERSEDE_WINDOW,
@@ -173,7 +173,7 @@ def update_earnings(
         indicator = Indicator(
             code, "earnings", f"{company.name} 財報", "earnings", "", None, company.id
         )
-        with Session(engine) as session, session.begin():
+        with write_session(engine) as session, session.begin():
             added, removed = sync_indicator(
                 session,
                 indicator,

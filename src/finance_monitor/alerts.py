@@ -24,6 +24,7 @@ from sqlalchemy.orm import Session
 from finance_monitor.clock import TAIPEI, to_utc, utc_now
 from finance_monitor.config import Settings
 from finance_monitor.db.models import Alert, Article, Asset, Event, Impact
+from finance_monitor.db.session import write_session
 from finance_monitor.reflection import Reflection, reflections
 
 log = logging.getLogger(__name__)
@@ -210,7 +211,7 @@ def run_alerts(
         summary.skipped = f"寄信失敗：{exc}"
         log.error("警示 %d 則寄信失敗，下一輪重寄：%s", len(candidates), exc)
         return summary
-    with Session(engine) as session, session.begin():
+    with write_session(engine) as session, session.begin():
         session.add_all(
             Alert(
                 event_id=c.event.id,

@@ -20,6 +20,7 @@ from sqlalchemy.orm import Session
 
 from finance_monitor.clock import taipei_today
 from finance_monitor.db.models import Asset, Price, PriceAdjustment
+from finance_monitor.db.session import write_session
 from finance_monitor.ingest.tw_sources import Adjustment, DailyBar, TpexSource, TwseSource
 
 log = logging.getLogger(__name__)
@@ -210,7 +211,7 @@ def _month_already_stored(engine: Engine, asset_ids: list[str], month: date) -> 
 
 
 def _write(engine: Engine, asset_ids: dict[str, str], bars: list[DailyBar]) -> int:
-    with Session(engine) as session, session.begin():
+    with write_session(engine) as session, session.begin():
         return _upsert_bars(session, asset_ids, bars)
 
 
@@ -320,7 +321,7 @@ def _update_adjustments(
     for s, e in _year_chunks(start, end):
         for src, market in ((twse, TWSE), (tpex, TPEX)):
             adjs = src.adjustments(s, e)
-            with Session(engine) as session, session.begin():
+            with write_session(engine) as session, session.begin():
                 written += _upsert_adjustments(session, universe.stocks[market], adjs)
     return written
 
@@ -352,7 +353,7 @@ def recompute_adj_close(
     """重算 adj_close，只寫入有變動的列。回傳（更新筆數、還原後仍有異常跳動的日期）。"""
     updated, jumps = 0, []
     for asset_id in asset_ids:
-        with Session(engine) as session, session.begin():
+        with write_session(engine) as session, session.begin():
             rows = session.execute(
                 select(Price.date, Price.close, Price.adj_close)
                 .where(Price.asset_id == asset_id)

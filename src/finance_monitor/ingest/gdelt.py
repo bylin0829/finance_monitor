@@ -31,6 +31,7 @@ from sqlalchemy.orm import Session
 from finance_monitor.clock import utc_now
 from finance_monitor.config import ROOT
 from finance_monitor.db.models import Article
+from finance_monitor.db.session import write_session
 from finance_monitor.ingest.http import FetchError, NotFoundError, ThrottledClient
 from finance_monitor.ingest.news import (
     RawArticle,
@@ -149,7 +150,7 @@ class GdeltPoller:
             except NotFoundError:
                 log.warning("GDELT 缺少 %s 的檔案，略過", slot)
                 articles = []
-            with Session(self.engine) as session, session.begin():
+            with write_session(self.engine) as session, session.begin():
                 n = store_articles(session, articles, first_seen_at=utc_now())
             log.info("GDELT %s：命中 %d 則，新增 %d 則", slot, len(articles), n)
             added += n
@@ -249,7 +250,7 @@ class GdeltBackfill:
                 results = list(pool.map(self._fetch, day_slots(day)))
                 articles = [a for r in results if r for a in r]
                 summary.missing += sum(r == [] for r in results)
-                with Session(self.engine) as session, session.begin():
+                with write_session(self.engine) as session, session.begin():
                     added = store_articles(
                         session, articles, first_seen_at=None, ingest_mode="backfill"
                     )

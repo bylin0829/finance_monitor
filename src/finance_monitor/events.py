@@ -42,6 +42,7 @@ from finance_monitor.db.models import (
     EventFactor,
     Extraction,
 )
+from finance_monitor.db.session import write_session
 from finance_monitor.embedding import Embedder, embedding_text, from_bytes, to_bytes
 from finance_monitor.extraction import ArticleInput, ExtractionResult, Extractor
 
@@ -151,7 +152,7 @@ class EventPipeline:
         if not missing:
             return
         vectors = self.embedder.embed([embedding_text(a.title) for a in missing])
-        with Session(self.engine) as session, session.begin():
+        with write_session(self.engine) as session, session.begin():
             for article, vector in zip(missing, vectors, strict=True):
                 article.embedding = to_bytes(vector)
                 session.execute(
@@ -221,7 +222,7 @@ class EventPipeline:
         if len(window) and sims.max() >= SAME_EVENT_SIM:
             best = window[int(sims.argmax())]
             if not (official and best.credibility == "C"):
-                with Session(self.engine) as session, session.begin():
+                with write_session(self.engine) as session, session.begin():
                     session.add(
                         Extraction(
                             article_id=article.id, status="duplicate", prompt_version=version,
@@ -250,7 +251,7 @@ class EventPipeline:
         ]
         max_sim = max(event_sims) if event_sims else None
 
-        with Session(self.engine) as session, session.begin():
+        with write_session(self.engine) as session, session.begin():
             event_id, cred = None, None
             if result.status == "ok":
                 cred = credibility(article.source, result.output["is_rumor"])
@@ -288,30 +289,34 @@ class EventPipeline:
     def _write_event(
         session: Session, article: Article, result: ExtractionResult, nov: float, cred: str
     ) -> int:
-        out = result.output
-        event = Event(
-            event_type=out["event_type"],
-            summary_zh=out["summary_zh"],
-            surprise=out["surprise"],
-            surprise_source="llm",
-            novelty=nov,
-            credibility=cred,
-            first_article_id=article.id,
-        )
-        session.add(event)
-        session.flush()
-        session.add(EventArticle(event_id=event.id, article_id=article.id))
-        for e in out["entities"]:
-            session.add(EventEntity(event_id=event.id, entity_id=e["entity_id"], role=e["role"]))
-        for t in out["themes"]:
-            session.add(
-                EventEntity(
-                    event_id=event.id, entity_id=t["theme_id"], role="theme",
-                    direction=t["direction"],
-                )
-            )  # fmt: skip
-        for f in out["factors"]:
-            session.add(
-                EventFactor(event_id=event.id, factor_id=f["factor_id"], direction=f["direction"])
+        return write_event(session, article.id, result.output, nov, cred)
+
+
+def write_event(session: Session, article_id: int, out: dict, nov: float, cred: str) -> int:
+    """一則抽取成功（ok）的新聞建立事件，回傳 event id（回補的 backfill_events.py 也用）。"""
+    event = Event(
+        event_type=out["event_type"],
+        summary_zh=out["summary_zh"],
+        surprise=out["surprise"],
+        surprise_source="llm",
+        novelty=nov,
+        credibility=cred,
+        first_article_id=article_id,
+    )
+    session.add(event)
+    session.flush()
+    session.add(EventArticle(event_id=event.id, article_id=article_id))
+    for e in out["entities"]:
+        session.add(EventEntity(event_id=event.id, entity_id=e["entity_id"], role=e["role"]))
+    for t in out["themes"]:
+        session.add(
+            EventEntity(
+                event_id=event.id, entity_id=t["theme_id"], role="theme",
+                direction=t["direction"],
             )
-        return event.id
+        )  # fmt: skip
+    for f in out["factors"]:
+        session.add(
+            EventFactor(event_id=event.id, factor_id=f["factor_id"], direction=f["direction"])
+        )
+    return event.id

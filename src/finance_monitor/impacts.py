@@ -48,6 +48,7 @@ from finance_monitor.db.models import (
     Impact,
     ImpactPath,
 )
+from finance_monitor.db.session import write_session
 from finance_monitor.exposures import T_MIN, usable_window_end
 from finance_monitor.graph import (
     DEFAULT_EXPOSURE,
@@ -323,7 +324,7 @@ def update_impacts(engine: Engine, event_ids: list[int] | None = None) -> Impact
             stmt = stmt.where(Event.id.in_(event_ids))
         pending = list(session.scalars(stmt.order_by(Event.id)))
     for event_id in pending:
-        with Session(engine) as session, session.begin():
+        with write_session(engine) as session, session.begin():
             event = load_event(session, event_id)
             impacts = compute_impacts(session, event)
             write_impacts(session, event_id, impacts, version=version, graph_as_of=event.as_of)

@@ -23,6 +23,7 @@ from sqlalchemy.orm import Session
 
 from finance_monitor.clock import to_utc, utc_now
 from finance_monitor.db.models import CalendarEvent, CalendarScenario
+from finance_monitor.db.session import write_session
 from finance_monitor.impacts import AssetImpact, EventInput, compute_impacts
 from finance_monitor.ingest.calendar import INDICATORS
 
@@ -126,7 +127,7 @@ def update_scenarios(engine: Engine, *, now: datetime | None = None) -> Scenario
     for cal in pending:
         summary.calendar_events += 1
         found = False
-        with Session(engine) as session, session.begin():
+        with write_session(engine) as session, session.begin():
             for scenario in SCENARIO_SIGN:
                 impacts = compute_scenario(session, cal, scenario, now)
                 found |= bool(impacts)

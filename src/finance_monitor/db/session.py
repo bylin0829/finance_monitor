@@ -11,6 +11,7 @@ from finance_monitor.config import get_settings
 
 # 排程與網站是不同程序，會同時存取同一個檔案：寫入時等鎖最多這麼久，而不是立刻報錯
 BUSY_TIMEOUT_MS = 30_000
+IMMEDIATE_OPTION = "sqlite_begin_immediate"
 
 
 def make_engine(url: str) -> Engine:
@@ -22,6 +23,7 @@ def make_engine(url: str) -> Engine:
     - recursive_triggers：讓 INSERT OR REPLACE 刪除舊列時也會觸發只新增表的 DELETE 觸發器。
     - 交易由 SQLAlchemy 自己發 BEGIN：pysqlite 預設的交易處理會讓 SAVEPOINT
       與交易內的 DDL 失效（SQLAlchemy 文件的 pysqlite 建議做法）。
+    - 寫入的交易（write_session）發 BEGIN IMMEDIATE，見 write_session。
     """
     parsed = make_url(url)
     if parsed.get_backend_name() != "sqlite":
@@ -43,9 +45,21 @@ def make_engine(url: str) -> Engine:
 
     @event.listens_for(engine, "begin")
     def _on_begin(conn) -> None:
-        conn.exec_driver_sql("BEGIN")
+        immediate = conn.get_execution_options().get(IMMEDIATE_OPTION)
+        conn.exec_driver_sql("BEGIN IMMEDIATE" if immediate else "BEGIN")
 
     return engine
+
+
+def write_session(engine: Engine, **kwargs) -> Session:
+    """寫入用的 session：交易一開始就拿寫入鎖（BEGIN IMMEDIATE）。
+
+    普通的 BEGIN 先讀後寫時，若讀完之後別的程序已經寫入，升級成寫入交易會立刻失敗
+    （database is locked），不會等 busy_timeout。回補與排程同時寫入時就會遇到
+    （2026-12-04 新聞回補與事件抽取同時跑時發生）。寫入交易一律用這個；只讀的不要用，
+    以免長時間的讀取（回測、網站載入行情）擋住寫入。
+    """
+    return Session(engine.execution_options(**{IMMEDIATE_OPTION: True}), **kwargs)
 
 
 @lru_cache
