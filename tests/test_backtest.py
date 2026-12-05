@@ -11,9 +11,11 @@ from sqlalchemy.orm import Session
 from finance_monitor.abnormal import StockReturns
 from finance_monitor.backtest import (
     TOTAL,
+    Evidence,
     MarketData,
     Sample,
     SampleWriter,
+    Stats,
     bucket_stats,
     build_samples,
     confidence_level,
@@ -85,14 +87,34 @@ def test_cumulative_and_drift():
     assert drift(open_ar, ar, 1, 1) is None
 
 
+def _ev(n=30, days=30, hit=0.62, base=0.55, day_hit=0.62, day_base=0.55) -> Evidence:
+    return Evidence(n, days, hit, base, day_hit, day_base)
+
+
 def test_confidence_level():
-    assert confidence_level(30, 0.62, 0.55) == "high"
-    assert confidence_level(30, 0.62, 0.65) == "medium"  # 高不能低於基準
-    assert confidence_level(29, 0.70, 0.50) == "medium"
-    assert confidence_level(15, 0.55, None) == "medium"
-    assert confidence_level(14, 0.90, 0.50) == "low"
-    assert confidence_level(40, 0.54, 0.50) == "low"
-    assert confidence_level(0, None, None) == "low"
+    assert confidence_level(_ev()) == "high"
+    assert confidence_level(_ev(base=0.65)) == "medium"  # 高不能低於基準
+    assert confidence_level(_ev(day_base=0.65)) == "medium"  # 逐日也不能低於基準
+    assert confidence_level(_ev(n=29, hit=0.70)) == "medium"
+    assert confidence_level(_ev(days=29)) == "medium"  # 天數不足 30
+    assert confidence_level(_ev(day_hit=0.58)) == "medium"  # 逐日命中率不到 60%
+    assert confidence_level(_ev(n=15, days=15, hit=0.55, base=None, day_hit=0.55)) == "medium"
+    assert confidence_level(_ev(n=500, days=14)) == "low"  # 幾百筆但只有幾天
+    assert confidence_level(_ev(day_hit=0.54)) == "low"
+    assert confidence_level(_ev(n=14, hit=0.90)) == "low"
+    assert confidence_level(_ev(n=40, hit=0.54)) == "low"
+    assert confidence_level(_ev(n=0, days=0, hit=None, day_hit=None)) == "low"
+
+
+def test_day_weighted_hit_rate():
+    """同一天的樣本先算當天的命中率，每天的權重相同。"""
+    st = Stats()
+    for i in range(4):  # 12-08：4 檔都中
+        st.add(_sample(asset_id=f"tw:{i}"))
+    st.add(_sample(day=date(2026, 12, 9), car={1: -0.01, 3: None, 5: None}))  # 12-09：沒中
+    assert (st.system.n, st.days) == (5, 2)
+    assert st.system.rate == pytest.approx(0.8) and st.day_hit == pytest.approx(0.5)
+    assert st.day_baseline_hit == pytest.approx(0.5)
 
 
 def test_event_groups_sum_paths_within_a_group():

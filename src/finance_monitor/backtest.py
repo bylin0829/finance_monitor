@@ -27,8 +27,13 @@ factor:US_RATE）；同一事件、同一標的、同一組的路徑先加總，
 已估好的版本，預測反應日 t 的異常報酬方向；baseline_raw 對原始報酬，只作對照。
 系統與基準一律在同一批樣本上比較：只用有 1 日異常報酬且有基準預測的個股 × 反應日。
 
-信心度分級（spec「信心度分級」）：高 = 樣本 ≥ 30、命中率 ≥ 60% 且不低於同組基準；
-中 = 樣本 ≥ 15 且命中率 ≥ 55%；其餘為低。樣本不足 15 筆的組列在報告裡，留到上線後累積。
+信心度分級（spec「信心度分級」v0.23）：同一天的因子事件會讓幾十檔個股一起漲跌，幾百筆樣本
+可能只來自幾天，所以除了樣本數與命中率，也要看不同反應日的天數與逐日命中率（每天先算當天
+的命中率，再對天數平均，每天的權重相同）：
+- 高 = 樣本 ≥ 30、天數 ≥ 30，命中率與逐日命中率都 ≥ 60%，且都不低於同組基準（基準也用同樣的
+  兩種算法）；
+- 中 = 樣本 ≥ 15、天數 ≥ 15，命中率與逐日命中率都 ≥ 55%；
+- 其餘為低。樣本或天數不足 15 的組列在報告裡，留到上線後累積。
 
 期間：事件依時間切成前 70%（校正期，之後調整權重只能用這段）與後 30%（驗證期），
 報告分開列出兩段的命中率。
@@ -80,8 +85,8 @@ BUCKET_NAMES = {
 }
 TOTAL = "total"  # 每個事件 × 標的的總分
 CALIBRATION_SHARE = 0.7
-HIGH_MIN_N, HIGH_MIN_HIT = 30, 0.60
-MEDIUM_MIN_N, MEDIUM_MIN_HIT = 15, 0.55
+HIGH_MIN_N, HIGH_MIN_DAYS, HIGH_MIN_HIT = 30, 30, 0.60
+MEDIUM_MIN_N, MEDIUM_MIN_DAYS, MEDIUM_MIN_HIT = 15, 15, 0.55
 CONFIDENCE_NAMES = {"high": "高", "medium": "中", "low": "低"}
 REPORT_DIR = ROOT / "eval" / "backtest"
 
@@ -136,12 +141,38 @@ def drift(
     return first + rest
 
 
-def confidence_level(n: int, hit: float | None, baseline_hit: float | None) -> str:
-    if hit is None:
+@dataclass(frozen=True)
+class Evidence:
+    """信心度分級用的數字：樣本數、天數，以及逐筆與逐日的系統、基準命中率。"""
+
+    n: int
+    days: int
+    hit: float | None
+    baseline_hit: float | None
+    day_hit: float | None
+    day_baseline_hit: float | None
+
+
+def _beats(rate: float | None, baseline: float | None) -> bool:
+    return rate is not None and baseline is not None and rate >= baseline
+
+
+def confidence_level(e: Evidence) -> str:
+    if e.hit is None or e.day_hit is None:
         return "low"
-    if n >= HIGH_MIN_N and hit >= HIGH_MIN_HIT and baseline_hit is not None and hit >= baseline_hit:
+    if (
+        e.n >= HIGH_MIN_N
+        and e.days >= HIGH_MIN_DAYS
+        and min(e.hit, e.day_hit) >= HIGH_MIN_HIT
+        and _beats(e.hit, e.baseline_hit)
+        and _beats(e.day_hit, e.day_baseline_hit)
+    ):
         return "high"
-    if n >= MEDIUM_MIN_N and hit >= MEDIUM_MIN_HIT:
+    if (
+        e.n >= MEDIUM_MIN_N
+        and e.days >= MEDIUM_MIN_DAYS
+        and min(e.hit, e.day_hit) >= MEDIUM_MIN_HIT
+    ):
         return "medium"
     return "low"
 
@@ -396,10 +427,15 @@ class Stats:
     raw_baseline: Rate = field(default_factory=Rate)  # baseline_raw 對原始報酬
     calibration: Rate = field(default_factory=Rate)
     validation: Rate = field(default_factory=Rate)
+    by_day: dict[date, tuple[Rate, Rate]] = field(default_factory=dict)  # 反應日 → (系統, 基準)
 
     def add(self, s: Sample) -> None:
-        self.system.add(s.hit(s.car[1]))
-        self.baseline.add(s.baseline * s.car[1] > 0)  # type: ignore[operator]
+        hit, base = s.hit(s.car[1]), s.baseline * s.car[1] > 0  # type: ignore[operator]
+        self.system.add(hit)
+        self.baseline.add(base)
+        day = self.by_day.setdefault(s.day, (Rate(), Rate()))
+        day[0].add(hit)
+        day[1].add(base)
         if s.car[3] is not None:
             self.car3.add(s.hit(s.car[3]))
         if s.car[5] is not None:
@@ -413,8 +449,37 @@ class Stats:
         (self.calibration if s.period == "calibration" else self.validation).add(s.hit(s.car[1]))
 
     @property
+    def days(self) -> int:
+        return len(self.by_day)
+
+    def _day_rate(self, which: int) -> float | None:
+        if not self.by_day:
+            return None
+        return sum(rates[which].rate for rates in self.by_day.values()) / len(self.by_day)  # type: ignore[misc]
+
+    @property
+    def day_hit(self) -> float | None:
+        """逐日命中率：每天先算當天的命中率，再對天數平均。"""
+        return self._day_rate(0)
+
+    @property
+    def day_baseline_hit(self) -> float | None:
+        return self._day_rate(1)
+
+    @property
+    def evidence(self) -> Evidence:
+        return Evidence(
+            n=self.system.n,
+            days=self.days,
+            hit=self.system.rate,
+            baseline_hit=self.baseline.rate,
+            day_hit=self.day_hit,
+            day_baseline_hit=self.day_baseline_hit,
+        )
+
+    @property
     def confidence(self) -> str:
-        return confidence_level(self.system.n, self.system.rate, self.baseline.rate)
+        return confidence_level(self.evidence)
 
 
 def comparable(s: Sample) -> bool:
@@ -669,25 +734,27 @@ def render_report(bt: Backtest) -> str:
             "",
             "### 事件類型 × 路徑組（不含盤中）",
             "",
-            "| 事件 | 組 | 樣本 | 系統 | 基準 | 3 日 | 5 日 | 5 日漂移 | 校正期 | 驗證期 "
-            "| 信心度 |",
-            "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
+            "| 事件 | 組 | 樣本 | 天數 | 系統 | 基準 | 逐日系統 | 逐日基準 | 3 日 | 5 日 "
+            "| 5 日漂移 | 校正期 | 驗證期 | 信心度 |",
+            "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
         ]
         for (event_type, group), st in result.groups.items():
             lines.append(
-                f"| {event_type} | {group} | {st.system.n} | {_pct(st.system.rate)} | "
-                f"{_pct(st.baseline.rate)} | {_rate(st.car3)} | {_rate(st.car5)} | "
+                f"| {event_type} | {group} | {st.system.n} | {st.days} | {_pct(st.system.rate)} | "
+                f"{_pct(st.baseline.rate)} | {_pct(st.day_hit)} | {_pct(st.day_baseline_hit)} | "
+                f"{_rate(st.car3)} | {_rate(st.car5)} | "
                 f"{_rate(st.drift5)} | {_rate(st.calibration)} | {_rate(st.validation)} | "
                 f"{CONFIDENCE_NAMES[st.confidence]} |"
             )
         short = [
-            f"{e} × {g}（{st.system.n}）"
+            f"{e} × {g}（{st.system.n} 筆、{st.days} 天）"
             for (e, g), st in result.groups.items()
-            if g != TOTAL and st.system.n < MEDIUM_MIN_N
+            if g != TOTAL and (st.system.n < MEDIUM_MIN_N or st.days < MEDIUM_MIN_DAYS)
         ]
         lines += [
             "",
-            f"樣本不足 {MEDIUM_MIN_N} 筆、留到上線後累積的組：" + ("、".join(short) or "無"),
+            f"樣本不足 {MEDIUM_MIN_N} 筆或不足 {MEDIUM_MIN_DAYS} 天、留到上線後累積的組："
+            + ("、".join(short) or "無"),
             "",
         ]
     return "\n".join(lines)
@@ -701,7 +768,7 @@ SAMPLE_FIELDS = (
 GROUP_FIELDS = (
     "graph", "event_type", "group", "n", "hit", "baseline_hit", "hit3", "n3", "hit5", "n5",
     "drift5", "n_drift5", "calibration_hit", "n_calibration", "validation_hit", "n_validation",
-    "confidence",
+    "days", "day_hit", "day_baseline_hit", "confidence",
 )  # fmt: skip
 
 
@@ -757,7 +824,8 @@ def write_report(bt: Backtest, out_dir: Path) -> Path:
                         r.graph, event_type, group, st.system.n, st.system.rate,
                         st.baseline.rate, st.car3.rate, st.car3.n, st.car5.rate, st.car5.n,
                         st.drift5.rate, st.drift5.n, st.calibration.rate, st.calibration.n,
-                        st.validation.rate, st.validation.n, st.confidence,
+                        st.validation.rate, st.validation.n, st.days, st.day_hit,
+                        st.day_baseline_hit, st.confidence,
                     ]
                 )  # fmt: skip
     return out_dir
