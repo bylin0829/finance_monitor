@@ -87,8 +87,8 @@ def test_cumulative_and_drift():
     assert drift(open_ar, ar, 1, 1) is None
 
 
-def _ev(n=30, days=30, hit=0.62, base=0.55, day_hit=0.62, day_base=0.55) -> Evidence:
-    return Evidence(n, days, hit, base, day_hit, day_base)
+def _ev(n=30, days=30, hit=0.62, base=0.55, day_hit=0.62, day_base=0.55, chance=0.5) -> Evidence:
+    return Evidence(n, days, hit, base, day_hit, day_base, chance)
 
 
 def test_confidence_level():
@@ -104,6 +104,12 @@ def test_confidence_level():
     assert confidence_level(_ev(n=14, hit=0.90)) == "low"
     assert confidence_level(_ev(n=40, hit=0.54)) == "low"
     assert confidence_level(_ev(n=0, days=0, hit=None, day_hit=None)) == "low"
+    # 隨機基準：命中率要比它高 10（高）、5（中）個百分點
+    assert confidence_level(_ev(chance=0.52)) == "high"
+    assert confidence_level(_ev(chance=0.53)) == "medium"
+    assert confidence_level(_ev(chance=0.57)) == "medium"
+    assert confidence_level(_ev(chance=0.58)) == "low"  # 62% 幾乎全靠看空的比例
+    assert confidence_level(_ev(chance=None)) == "low"
 
 
 def test_day_weighted_hit_rate():
@@ -115,6 +121,20 @@ def test_day_weighted_hit_rate():
     assert (st.system.n, st.days) == (5, 2)
     assert st.system.rate == pytest.approx(0.8) and st.day_hit == pytest.approx(0.5)
     assert st.day_baseline_hit == pytest.approx(0.5)
+
+
+def test_chance_rate_follows_direction_mix():
+    """隨機基準：看多比例 × 上漲比例 + 看空比例 × 下跌比例。"""
+    st = Stats()
+    up, down = {1: 0.01, 3: None, 5: None}, {1: -0.01, 3: None, 5: None}
+    for i in range(8):  # 一律看空，10 筆裡 8 筆下跌：命中 80%，但隨機基準也是 80%
+        st.add(_sample(asset_id=f"tw:{i}", direction=-1, car=down))
+    for i in range(8, 10):
+        st.add(_sample(asset_id=f"tw:{i}", direction=-1, car=up))
+    assert st.system.rate == pytest.approx(0.8) and st.long_share == 0
+    assert st.chance == pytest.approx(0.8) and st.evidence.lift == pytest.approx(0)
+    st.add(_sample(asset_id="tw:x", direction=1, car={1: 0.0, 3: None, 5: None}))  # 平盤兩邊都不算
+    assert st.chance == pytest.approx((1 / 11) * (2 / 11) + (10 / 11) * (8 / 11))
 
 
 def test_event_groups_sum_paths_within_a_group():
@@ -264,6 +284,7 @@ def test_stats_use_net_direction_per_stock_day():
     assert (st.system.n, st.system.hits, st.baseline.hits) == (2, 1, 2)  # 12-08 合成一筆
     assert (st.car3.n, st.car3.hits, st.drift3.hits) == (2, 1, 1)
     assert (st.raw_baseline.n, st.raw_baseline.hits) == (2, 0)
+    assert (st.raw_system.n, st.raw_system.hits) == (2, 1)  # 原始報酬 +0.01：12-08 中、12-09 沒中
     assert st.confidence == "low"
 
     buckets = bucket_stats(samples)

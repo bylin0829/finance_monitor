@@ -6,14 +6,14 @@
 """
 
 from collections import defaultdict
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 
 from sqlalchemy import exists, func, or_, select
 from sqlalchemy.orm import Session
 
 from finance_monitor.api import schemas
 from finance_monitor.api.market import EventJudgments, MarketCache, outcomes
-from finance_monitor.backtest import Sample
+from finance_monitor.backtest import Sample, comparable
 from finance_monitor.clock import utc_now
 from finance_monitor.db.models import (
     Article,
@@ -420,19 +420,19 @@ def stock_page(
             for i, event, _ in history
         ],
     )
-    comparable = [
-        (s, impact.direction)
-        for impact, event, _ in history
-        if (s := results.get((event.id, asset_id))) is not None
-        and s.car[1] is not None
-        and s.baseline != 0
-        and not s.overlap
-    ]
-    n = len(comparable)
+    # 和回測相同（spec v0.22）：每個反應日一筆，方向是當天所有非盤中事件的淨方向
+    by_day: dict[date, Sample] = {}
+    for _, event, _ in history:
+        s = results.get((event.id, asset_id))
+        if s is not None and s.bucket != "intraday" and s.net and comparable(s):
+            by_day[s.day] = s
+    n = len(by_day)
     track = schemas.TrackRecord(
         n=n,
-        hit_rate=sum(d * s.car[1] > 0 for s, d in comparable) / n if n else None,
-        baseline_hit_rate=sum(s.baseline * s.car[1] > 0 for s, _ in comparable) / n if n else None,
+        hit_rate=sum(s.net * s.car[1] > 0 for s in by_day.values()) / n if n else None,
+        baseline_hit_rate=(
+            sum(s.baseline * s.car[1] > 0 for s in by_day.values()) / n if n else None
+        ),
     )
 
     relations = []

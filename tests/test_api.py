@@ -220,8 +220,10 @@ def test_stock_page(seeded: dict, client: TestClient):
         "AI 伺服器",
     )
     assert page["exposures"] == []
-    # 重疊的兩個事件不列入命中率
-    assert page["track_record"]["n"] == 1
+    # 每個反應日一筆：同一天的兩個事件合併成淨方向，加上另一天的第三個事件
+    track = page["track_record"]
+    assert track["n"] == 2
+    assert track["hit_rate"] in (0, 0.5, 1) and track["baseline_hit_rate"] in (0, 0.5, 1)
     assert client.get("/api/assets/tw:9999").status_code == 404
 
 
