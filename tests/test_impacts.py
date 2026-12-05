@@ -187,6 +187,7 @@ def test_factor_paths_use_rho_known_at_the_time(engine: Engine):
                 credibility="A",
                 factors=(("US_RATE", 1),),
             ),
+            factor_weight=0.5,
         )
     # 1 × ρ × 0.5 × 新穎度 0.5 × 可信度 A 1.0；ρ 用 10 月底那一版，南亞科不顯著
     assert _scores(items) == {"tw:2882": 0.0775, "tw:2330": -0.05}
@@ -200,7 +201,24 @@ def test_factor_paths_use_rho_known_at_the_time(engine: Engine):
         early = _event(
             event_type="MACRO", factors=(("US_RATE", 1),), as_of=datetime(2026, 11, 1, tzinfo=UTC)
         )
-        assert compute_impacts(session, early) == []
+        assert compute_impacts(session, early, factor_weight=0.5) == []
+
+
+def test_factor_paths_are_not_scored_by_default(engine: Engine):
+    """v0.25：判斷裡因子路徑只顯示、不計分；只有因子路徑的標的沒有判斷。"""
+    macro = _event(event_type="MACRO", surprise=1.0, factors=(("US_RATE", 1),))
+    both = _event(
+        event_type="TRADE", surprise=-1.0, themes=(("us_tariff", 1),), factors=(("SEMI", -1),)
+    )
+    with Session(engine) as session:
+        assert compute_impacts(session, macro) == []
+        (tsmc,) = compute_impacts(session, both)
+    assert tsmc.score == -0.08 and tsmc.direction == -1
+    assert [(p.relation_type, p.contribution) for p in tsmc.paths] == [
+        ("theme", -0.08),
+        ("factor", 0.0),
+    ]
+    assert tsmc.explain.endswith("（不計分）") and "因子曝險" in tsmc.explain
 
 
 def test_paths_add_up_per_asset(engine: Engine):
@@ -213,6 +231,7 @@ def test_paths_add_up_per_asset(engine: Engine):
                 themes=(("us_tariff", 1),),
                 factors=(("SEMI", -1),),
             ),
+            factor_weight=0.5,
         )
     (tsmc,) = items
     # 關稅：1 × (−1) × 0.5 × 0.2 × 0.8 = −0.08；SEMI ↓：1 × (−1) × 0.5 × 0.5 × 0.8 = −0.2
@@ -291,13 +310,14 @@ def test_update_writes_once_and_rows_are_append_only(engine: Engine):
     with Session(engine) as session:
         rows = list(session.scalars(select(Impact).order_by(Impact.id)))
         paths = list(session.scalars(select(ImpactPath)))
-    assert {r.asset_id: r.score for r in rows} == {"tw:2382": 0.24, "tw:2408": 0.2, "tw:2330": 0.2}
+    # 台積電只有因子路徑（SEMI），因子路徑不計分，所以沒有判斷
+    assert {r.asset_id: r.score for r in rows} == {"tw:2382": 0.24, "tw:2408": 0.2}
     assert all(r.event_id == event_id for r in rows)
     assert {(r.confidence, r.horizon, r.model_version) for r in rows} == {
         ("low", 1, model_version())
     }
     assert rows[0].graph_as_of == AS_OF
-    assert len(paths) == 3
+    assert len(paths) == 2
 
     # 已經有這一版判斷的事件不重算；沒有判斷的事件重算一次，仍然沒有
     again = update_impacts(engine)

@@ -7,6 +7,8 @@
 - 國際大廠財報：事件類型 EARN，主角是那家公司，走知識圖譜；「高於預期」surprise 為正。
 - surprise 的大小一律是 SURPRISE（1 個標準差），新穎度 1、可信度 A（官方公布）。
 - 時點是計算當下：圖譜用今天有效的邊，因子敏感度用現在已估好的版本。
+- 因子路徑在新聞事件的判斷裡不計分（impacts.FACTOR_WEIGHT = 0，v0.25），劇本仍用
+  FACTOR_WEIGHT 排序：劇本回答的是「這個因子動了，歷史上哪些個股跟著動」，是參考、不是判斷。
 
 每天重算還沒公布、未來 HORIZON 內的排程。結果和上一次相同時不寫入，所以表裡每個排程只有
 在圖譜或敏感度改變時才會多一版（變成沒有受影響個股時刪掉舊版）；網站只顯示最新一版
@@ -30,6 +32,7 @@ from finance_monitor.ingest.calendar import INDICATORS
 log = logging.getLogger(__name__)
 
 SURPRISE = 1.0
+FACTOR_WEIGHT = 0.5  # 劇本裡因子路徑的權重（spec 關係類型表原本的預設值）
 HORIZON = timedelta(days=8)  # 行事曆頁顯示 7 天，多算一天
 STORE_TOP = 10  # 每個情境存前幾檔（網站顯示前 5 檔）
 SCORE_DIGITS = 4
@@ -70,7 +73,7 @@ def compute_scenario(
     event = scenario_event(cal, scenario, as_of)
     if event is None:
         return []
-    return compute_impacts(session, event)[:STORE_TOP]
+    return compute_impacts(session, event, factor_weight=FACTOR_WEIGHT)[:STORE_TOP]
 
 
 def _signature(rows) -> list[tuple[str, float, str]]:
