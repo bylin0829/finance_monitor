@@ -11,9 +11,11 @@ from sqlalchemy.orm import Session
 from finance_monitor.abnormal import StockReturns
 from finance_monitor.backtest import (
     TOTAL,
+    Evidence,
     MarketData,
     Sample,
     SampleWriter,
+    Stats,
     bucket_stats,
     build_samples,
     confidence_level,
@@ -21,9 +23,11 @@ from finance_monitor.backtest import (
     drift,
     event_groups,
     group_stats,
+    merge,
     reaction_day,
     render_report,
     run_backtest,
+    tally_samples,
     us_closes_from,
     write_report,
 )
@@ -83,14 +87,34 @@ def test_cumulative_and_drift():
     assert drift(open_ar, ar, 1, 1) is None
 
 
+def _ev(n=30, days=30, hit=0.62, base=0.55, day_hit=0.62, day_base=0.55) -> Evidence:
+    return Evidence(n, days, hit, base, day_hit, day_base)
+
+
 def test_confidence_level():
-    assert confidence_level(30, 0.62, 0.55) == "high"
-    assert confidence_level(30, 0.62, 0.65) == "medium"  # 高不能低於基準
-    assert confidence_level(29, 0.70, 0.50) == "medium"
-    assert confidence_level(15, 0.55, None) == "medium"
-    assert confidence_level(14, 0.90, 0.50) == "low"
-    assert confidence_level(40, 0.54, 0.50) == "low"
-    assert confidence_level(0, None, None) == "low"
+    assert confidence_level(_ev()) == "high"
+    assert confidence_level(_ev(base=0.65)) == "medium"  # 高不能低於基準
+    assert confidence_level(_ev(day_base=0.65)) == "medium"  # 逐日也不能低於基準
+    assert confidence_level(_ev(n=29, hit=0.70)) == "medium"
+    assert confidence_level(_ev(days=29)) == "medium"  # 天數不足 30
+    assert confidence_level(_ev(day_hit=0.58)) == "medium"  # 逐日命中率不到 60%
+    assert confidence_level(_ev(n=15, days=15, hit=0.55, base=None, day_hit=0.55)) == "medium"
+    assert confidence_level(_ev(n=500, days=14)) == "low"  # 幾百筆但只有幾天
+    assert confidence_level(_ev(day_hit=0.54)) == "low"
+    assert confidence_level(_ev(n=14, hit=0.90)) == "low"
+    assert confidence_level(_ev(n=40, hit=0.54)) == "low"
+    assert confidence_level(_ev(n=0, days=0, hit=None, day_hit=None)) == "low"
+
+
+def test_day_weighted_hit_rate():
+    """同一天的樣本先算當天的命中率，每天的權重相同。"""
+    st = Stats()
+    for i in range(4):  # 12-08：4 檔都中
+        st.add(_sample(asset_id=f"tw:{i}"))
+    st.add(_sample(day=date(2026, 12, 9), car={1: -0.01, 3: None, 5: None}))  # 12-09：沒中
+    assert (st.system.n, st.days) == (5, 2)
+    assert st.system.rate == pytest.approx(0.8) and st.day_hit == pytest.approx(0.5)
+    assert st.day_baseline_hit == pytest.approx(0.5)
 
 
 def test_event_groups_sum_paths_within_a_group():
@@ -194,6 +218,8 @@ def test_build_samples(fresh_engine: Engine):
     c = by_key[(2, "tw:A", "supplier")]
     assert (c.bucket, c.day, c.period) == ("intraday", date(2026, 12, 8), "validation")
     assert a.overlap and c.overlap and not b.overlap
+    # 淨方向只算非盤中的 total：tw:A 是 +0.24（盤中的 +0.1 不算），tw:B 是 −0.1
+    assert (a.net, c.net, b.net) == (1, 1, -1)
 
 
 def _sample(**kw) -> Sample:
@@ -206,28 +232,48 @@ def _sample(**kw) -> Sample:
     return Sample(**{**values, **kw})
 
 
-def test_group_and_bucket_stats_use_comparable_samples():
+def test_stats_use_net_direction_per_stock_day():
+    """同一檔個股、同一個反應日的事件先加總：整體用淨方向，分組只取和淨方向一致的。"""
+    day2 = {"day": date(2026, 12, 9), "period": "validation"}
     samples = [
-        _sample(),
-        _sample(event_id=2, car={1: -0.01, 3: None, 5: None}, baseline=-1, period="validation"),
-        _sample(event_id=3, baseline=0),  # 沒有基準預測：不列入
-        _sample(event_id=4, overlap=True),  # 重疊：不列入
-        _sample(event_id=5, car={1: None, 3: None, 5: None}),  # 沒有報酬
-        _sample(event_id=6, bucket="intraday"),  # 盤中：不列入分組統計
-        _sample(event_id=7, group=TOTAL, bucket="intraday", direction=-1),
-    ]
+        # 12-08 的 tw:A：EARN +0.2、+0.1，MACRO −0.05 → 淨方向 +
+        _sample(group=TOTAL, value=0.2, net=1),
+        _sample(value=0.2, net=1),
+        _sample(event_id=2, event_type="MACRO", group=TOTAL, value=-0.05, direction=-1, net=1),
+        _sample(event_id=2, event_type="MACRO", group="factor:SEMI", value=-0.05, direction=-1,
+                net=1),
+        _sample(event_id=3, group=TOTAL, value=0.1, net=1),
+        _sample(event_id=3, value=0.1, net=1),
+        # 盤中：不算淨方向，也不列入分組，只在新聞時間的分組裡
+        _sample(event_id=4, group=TOTAL, bucket="intraday", value=-1.0, direction=-1, net=1),
+        # 沒有基準預測、沒有報酬：不列入
+        _sample(event_id=1, asset_id="tw:B", group=TOTAL, baseline=0, net=1),
+        _sample(event_id=1, asset_id="tw:C", group=TOTAL, car={1: None, 3: None, 5: None}, net=1),
+        # 12-09 的 tw:A：淨方向 −，報酬 +0.01 → 沒中
+        _sample(event_id=5, group=TOTAL, value=-0.1, direction=-1, net=-1, **day2),
+        _sample(event_id=5, value=-0.1, direction=-1, net=-1, **day2),
+    ]  # fmt: skip
+    tally = tally_samples(samples)
+    overall = tally.overall
+    assert (overall.system.n, overall.system.hits, overall.baseline.hits) == (2, 1, 2)
+    assert (overall.calibration.hits, overall.validation.n, overall.validation.hits) == (1, 1, 0)
+
     stats = group_stats(samples)
-    assert list(stats) == [("EARN", "supplier")]
+    assert list(stats) == [("EARN", "supplier"), ("EARN", TOTAL)]  # MACRO 和淨方向相反
     st = stats[("EARN", "supplier")]
-    assert (st.system.n, st.system.hits, st.baseline.hits) == (2, 1, 2)
-    assert (st.car3.n, st.car3.hits, st.drift3.hits) == (1, 1, 0)
+    assert (st.system.n, st.system.hits, st.baseline.hits) == (2, 1, 2)  # 12-08 合成一筆
+    assert (st.car3.n, st.car3.hits, st.drift3.hits) == (2, 1, 1)
     assert (st.raw_baseline.n, st.raw_baseline.hits) == (2, 0)
-    assert (st.calibration.hits, st.validation.hits) == (1, 0)
     assert st.confidence == "low"
 
     buckets = bucket_stats(samples)
-    assert buckets["intraday"].system.n == 1 and buckets["intraday"].system.hits == 0
-    assert buckets["after_us_close"].system.n == 0  # 分組統計的樣本不重複計入
+    assert (buckets["after_us_close"].system.n, buckets["after_us_close"].system.hits) == (2, 1)
+    assert (buckets["intraday"].system.n, buckets["intraday"].system.hits) == (1, 0)
+
+
+def test_merge_drops_zero_sum():
+    merged = merge([_sample(value=0.1), _sample(event_id=2, value=-0.1, direction=-1)])
+    assert merged.direction == 0 and merged.value == 0
 
 
 # ---------- 端到端 ----------
@@ -329,6 +375,7 @@ def test_run_backtest_end_to_end(fresh_engine: Engine, tmp_path: Path):
     assert s.baseline != 0 and s.baseline_raw != 0 and s.drift[5] is not None
     assert evidence.events_with_impacts == 1  # evidence_from 2025-01-01 早於事件
     assert ("EARN", "supplier") in current.groups
+    assert current.overall.system.n == 1
     assert current.samples + evidence.samples == len(seen)
 
     # 沒有事件的期間
@@ -338,6 +385,7 @@ def test_run_backtest_end_to_end(fresh_engine: Engine, tmp_path: Path):
     write_report(bt, out)
     report = (out / "report.md").read_text(encoding="utf-8")
     assert "現行圖譜" in report and "| EARN | supplier | 1 |" in report
+    assert "### 整體" in report
     lines = (out / "samples.csv").read_text(encoding="utf-8").splitlines()
     assert len(lines) == 1 + len(seen)
     assert "樣本不足" in render_report(bt)
