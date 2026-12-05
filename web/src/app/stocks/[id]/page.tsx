@@ -34,7 +34,7 @@ export default async function Stock({ params }: { params: Promise<{ id: string }
           <div className="stat">{rate(track.hit_rate)}</div>
           <div className="meta">
             <span>同一批樣本的「照抄隔夜」基準 {rate(track.baseline_hit_rate)}</span>
-            <span>樣本 {track.n}</span>
+            <span>樣本 {track.n} 天（同一天的事件合併成淨方向）</span>
           </div>
         </div>
         <div className="card">

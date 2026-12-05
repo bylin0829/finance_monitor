@@ -138,9 +138,10 @@ class ExposureOut(BaseModel):
 
 
 class TrackRecord(BaseModel):
-    """這檔個股過去的判斷（上線後的）在同一批樣本上和基準比較的 1 日命中率。"""
+    """這檔個股過去的判斷（上線後的）在同一批樣本上和基準比較的 1 日命中率。
+    每個反應日一筆：同一天的事件（不含盤中）分數加總，方向取淨方向。"""
 
-    n: int
+    n: int  # 反應日的天數
     hit_rate: float | None
     baseline_hit_rate: float | None
 

@@ -35,6 +35,12 @@ factor:US_RATE）；同一事件、同一標的、同一組的路徑先加總，
 - 中 = 樣本 ≥ 15、天數 ≥ 15，命中率與逐日命中率都 ≥ 55%；
 - 其餘為低。樣本或天數不足 15 的組列在報告裡，留到上線後累積。
 
+隨機基準（v0.24）：系統七成以上的判斷是看空，而異常報酬為負的日子也過半，光是「一律看空」就有
+53% 左右。所以每一組另外算「同樣的看多／看空比例、和實際漲跌隨機配對」的期望命中率
+（Stats.chance）= 看多比例 × 異常報酬為正的比例 + 看空比例 × 異常報酬為負的比例。60%、55% 的
+門檻原本是比擲銅板的 50% 高 10、5 個百分點，現在也要比隨機基準高這麼多：高 = 命中率 − 隨機基準
+≥ 10 個百分點，中 ≥ 5 個百分點。
+
 期間：事件依時間切成前 70%（校正期，之後調整權重只能用這段）與後 30%（驗證期），
 報告分開列出兩段的命中率。
 
@@ -87,6 +93,7 @@ TOTAL = "total"  # 每個事件 × 標的的總分
 CALIBRATION_SHARE = 0.7
 HIGH_MIN_N, HIGH_MIN_DAYS, HIGH_MIN_HIT = 30, 30, 0.60
 MEDIUM_MIN_N, MEDIUM_MIN_DAYS, MEDIUM_MIN_HIT = 15, 15, 0.55
+HIGH_MIN_LIFT, MEDIUM_MIN_LIFT = 0.10, 0.05  # 命中率要比隨機基準高這麼多
 CONFIDENCE_NAMES = {"high": "高", "medium": "中", "low": "低"}
 REPORT_DIR = ROOT / "eval" / "backtest"
 
@@ -143,7 +150,7 @@ def drift(
 
 @dataclass(frozen=True)
 class Evidence:
-    """信心度分級用的數字：樣本數、天數，以及逐筆與逐日的系統、基準命中率。"""
+    """信心度分級用的數字：樣本數、天數，逐筆與逐日的系統、基準命中率，以及隨機基準。"""
 
     n: int
     days: int
@@ -151,6 +158,12 @@ class Evidence:
     baseline_hit: float | None
     day_hit: float | None
     day_baseline_hit: float | None
+    chance: float | None
+
+    @property
+    def lift(self) -> float | None:
+        """命中率比隨機基準高多少。"""
+        return None if self.hit is None or self.chance is None else self.hit - self.chance
 
 
 def _beats(rate: float | None, baseline: float | None) -> bool:
@@ -158,12 +171,15 @@ def _beats(rate: float | None, baseline: float | None) -> bool:
 
 
 def confidence_level(e: Evidence) -> str:
-    if e.hit is None or e.day_hit is None:
+    lift = e.lift
+    if e.hit is None or e.day_hit is None or lift is None:
         return "low"
+    lift = round(lift, 10)
     if (
         e.n >= HIGH_MIN_N
         and e.days >= HIGH_MIN_DAYS
         and min(e.hit, e.day_hit) >= HIGH_MIN_HIT
+        and lift >= HIGH_MIN_LIFT
         and _beats(e.hit, e.baseline_hit)
         and _beats(e.day_hit, e.day_baseline_hit)
     ):
@@ -172,6 +188,7 @@ def confidence_level(e: Evidence) -> str:
         e.n >= MEDIUM_MIN_N
         and e.days >= MEDIUM_MIN_DAYS
         and min(e.hit, e.day_hit) >= MEDIUM_MIN_HIT
+        and lift >= MEDIUM_MIN_LIFT
     ):
         return "medium"
     return "low"
@@ -425,14 +442,22 @@ class Stats:
     drift3: Rate = field(default_factory=Rate)
     drift5: Rate = field(default_factory=Rate)
     raw_baseline: Rate = field(default_factory=Rate)  # baseline_raw 對原始報酬
+    raw_system: Rate = field(default_factory=Rate)  # 系統的方向對原始報酬（和 raw_baseline 同一批）
     calibration: Rate = field(default_factory=Rate)
     validation: Rate = field(default_factory=Rate)
     by_day: dict[date, tuple[Rate, Rate]] = field(default_factory=dict)  # 反應日 → (系統, 基準)
+    longs: int = 0  # 系統看多的筆數
+    ups: int = 0  # 1 日異常報酬為正的筆數
+    downs: int = 0  # 為負的筆數（剛好為 0 的兩邊都不算）
 
     def add(self, s: Sample) -> None:
-        hit, base = s.hit(s.car[1]), s.baseline * s.car[1] > 0  # type: ignore[operator]
+        car1: float = s.car[1]  # type: ignore[assignment]
+        hit, base = s.hit(car1), s.baseline * car1 > 0
         self.system.add(hit)
         self.baseline.add(base)
+        self.longs += s.direction > 0
+        self.ups += car1 > 0
+        self.downs += car1 < 0
         day = self.by_day.setdefault(s.day, (Rate(), Rate()))
         day[0].add(hit)
         day[1].add(base)
@@ -446,6 +471,7 @@ class Stats:
             self.drift5.add(s.hit(s.drift[5]))
         if s.baseline_raw and s.raw is not None:
             self.raw_baseline.add(s.baseline_raw * s.raw > 0)
+            self.raw_system.add(s.direction * s.raw > 0)
         (self.calibration if s.period == "calibration" else self.validation).add(s.hit(s.car[1]))
 
     @property
@@ -467,6 +493,19 @@ class Stats:
         return self._day_rate(1)
 
     @property
+    def long_share(self) -> float | None:
+        return self.longs / self.system.n if self.system.n else None
+
+    @property
+    def chance(self) -> float | None:
+        """隨機基準：同樣的看多／看空比例、和實際漲跌隨機配對時的期望命中率。"""
+        n = self.system.n
+        if not n:
+            return None
+        long = self.longs / n
+        return long * self.ups / n + (1 - long) * self.downs / n
+
+    @property
     def evidence(self) -> Evidence:
         return Evidence(
             n=self.system.n,
@@ -475,6 +514,7 @@ class Stats:
             baseline_hit=self.baseline.rate,
             day_hit=self.day_hit,
             day_baseline_hit=self.day_baseline_hit,
+            chance=self.chance,
         )
 
     @property
@@ -664,6 +704,10 @@ def _pct(rate: float | None) -> str:
     return "—" if rate is None else f"{rate:.0%}"
 
 
+def _pct1(rate: float | None) -> str:
+    return "—" if rate is None else f"{rate:.1%}"
+
+
 def _rate(r: Rate) -> str:
     return "—" if not r.n else f"{r.rate:.0%}（{r.n}）"
 
@@ -672,17 +716,12 @@ def _time(value: datetime | None) -> str:
     return "—" if value is None else f"{to_utc(value).astimezone(TAIPEI):%Y-%m-%d %H:%M}"
 
 
-def _diff(st: Stats) -> str:
-    if not st.system.n:
-        return "—"
-    return f"{(st.system.rate - st.baseline.rate) * 100:+.1f} pp"  # type: ignore[operator]
-
-
 def _overall_row(st: Stats) -> str:
     return (
-        f"| {st.system.n} | {_pct(st.system.rate)} | {_pct(st.baseline.rate)} | {_diff(st)} | "
-        f"{_rate(st.car3)} | {_rate(st.car5)} | {_rate(st.drift5)} | {_rate(st.calibration)} | "
-        f"{_rate(st.validation)} | {_rate(st.raw_baseline)} |"
+        f"| {st.system.n} | {_pct1(st.system.rate)} | {_pct1(st.baseline.rate)} | "
+        f"{_pct1(st.chance)} | {_pct(st.long_share)} | {_rate(st.car3)} | {_rate(st.car5)} | "
+        f"{_rate(st.drift5)} | {_rate(st.calibration)} | "
+        f"{_rate(st.validation)} | {_rate(st.raw_system)} | {_rate(st.raw_baseline)} |"
     )
 
 
@@ -699,7 +738,10 @@ def render_report(bt: Backtest) -> str:
         "- 統計單位是個股 × 反應日：同一天影響同一檔個股的事件分數先加總，淨方向取正負號"
         "（v0.22）。事件類型 × 路徑組只取方向和當天淨方向一致的。",
         "- 基準：「照抄隔夜」對異常報酬（baseline）；原始報酬基準（baseline_raw 對原始報酬）"
-        "只作對照。漂移是反應日開盤到第 N 個交易日收盤的累積異常報酬。",
+        "與系統對原始報酬（系統的方向 × 原始報酬，系統預測的是異常報酬）只作對照。",
+        "- 漂移是反應日開盤到第 N 個交易日收盤的累積異常報酬。",
+        "- 隨機基準：同樣的看多／看空比例、和實際漲跌隨機配對時的期望命中率（v0.24）。命中率要比"
+        "它高才算有判斷力；信心度「高」要高 10 個百分點、「中」要高 5 個百分點。",
         "",
     ]
     for result in bt.results:
@@ -715,33 +757,36 @@ def render_report(bt: Backtest) -> str:
             "",
             "### 整體（每個個股 × 反應日一筆，淨方向，不含盤中）",
             "",
-            "| 樣本 | 系統 | 基準 | 差距 | 3 日 | 5 日 | 5 日漂移 | 校正期 | 驗證期 "
-            "| 原始報酬基準 |",
-            "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
+            "| 樣本 | 系統 | 基準 | 隨機基準 | 看多比例 | 3 日 | 5 日 | 5 日漂移 | 校正期 "
+            "| 驗證期 | 系統對原始報酬 | 原始報酬基準 |",
+            "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
             _overall_row(result.overall),
             "",
             "### 依新聞時間（每個個股 × 反應日 × 新聞時間一筆）",
             "",
-            "| 新聞時間 | 系統 | 基準 | 差距 | 5 日漂移 | 原始報酬基準 |",
-            "| --- | --- | --- | --- | --- | --- |",
+            "| 新聞時間 | 系統 | 基準 | 隨機基準 | 5 日漂移 | 系統對原始報酬 | 原始報酬基準 |",
+            "| --- | --- | --- | --- | --- | --- | --- |",
         ]
         for bucket, st in result.buckets.items():
             lines.append(
                 f"| {BUCKET_NAMES[bucket]} | {_rate(st.system)} | {_pct(st.baseline.rate)} | "
-                f"{_diff(st)} | {_rate(st.drift5)} | {_rate(st.raw_baseline)} |"
+                f"{_pct(st.chance)} | {_rate(st.drift5)} | {_rate(st.raw_system)} | "
+                f"{_rate(st.raw_baseline)} |"
             )
         lines += [
             "",
             "### 事件類型 × 路徑組（不含盤中）",
             "",
-            "| 事件 | 組 | 樣本 | 天數 | 系統 | 基準 | 逐日系統 | 逐日基準 | 3 日 | 5 日 "
-            "| 5 日漂移 | 校正期 | 驗證期 | 信心度 |",
-            "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
+            "| 事件 | 組 | 樣本 | 天數 | 系統 | 基準 | 隨機基準 | 逐日系統 | 逐日基準 | 3 日 "
+            "| 5 日 | 5 日漂移 | 校正期 | 驗證期 | 信心度 |",
+            "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- "
+            "| --- |",
         ]
         for (event_type, group), st in result.groups.items():
             lines.append(
                 f"| {event_type} | {group} | {st.system.n} | {st.days} | {_pct(st.system.rate)} | "
-                f"{_pct(st.baseline.rate)} | {_pct(st.day_hit)} | {_pct(st.day_baseline_hit)} | "
+                f"{_pct(st.baseline.rate)} | {_pct(st.chance)} | {_pct(st.day_hit)} | "
+                f"{_pct(st.day_baseline_hit)} | "
                 f"{_rate(st.car3)} | {_rate(st.car5)} | "
                 f"{_rate(st.drift5)} | {_rate(st.calibration)} | {_rate(st.validation)} | "
                 f"{CONFIDENCE_NAMES[st.confidence]} |"
@@ -768,7 +813,8 @@ SAMPLE_FIELDS = (
 GROUP_FIELDS = (
     "graph", "event_type", "group", "n", "hit", "baseline_hit", "hit3", "n3", "hit5", "n5",
     "drift5", "n_drift5", "calibration_hit", "n_calibration", "validation_hit", "n_validation",
-    "days", "day_hit", "day_baseline_hit", "confidence",
+    "days", "day_hit", "day_baseline_hit", "confidence", "raw_hit", "raw_baseline_hit", "n_raw",
+    "chance", "long_share",
 )  # fmt: skip
 
 
@@ -825,7 +871,8 @@ def write_report(bt: Backtest, out_dir: Path) -> Path:
                         st.baseline.rate, st.car3.rate, st.car3.n, st.car5.rate, st.car5.n,
                         st.drift5.rate, st.drift5.n, st.calibration.rate, st.calibration.n,
                         st.validation.rate, st.validation.n, st.days, st.day_hit,
-                        st.day_baseline_hit, st.confidence,
+                        st.day_baseline_hit, st.confidence, st.raw_system.rate,
+                        st.raw_baseline.rate, st.raw_baseline.n, st.chance, st.long_share,
                     ]
                 )  # fmt: skip
     return out_dir
