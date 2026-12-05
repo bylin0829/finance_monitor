@@ -12,6 +12,8 @@
 - 因子路徑：事件的因子 → 因子曝險 → 台股。
   強度 = |surprise| × 事件對因子的方向，dir × exposure = ρ（以因子方向為準），w = FACTOR_WEIGHT。
   ρ 只用事件當時已估好的那一版（exposures.usable_window_end），只有 |t| ≥ 2 的才存在。
+  v0.25 起 FACTOR_WEIGHT = 0：因子路徑只顯示、不計分（和方向規則表為 0 的路徑相同），
+  理由見 docs/analysis/2026-12-05-scoring-options.md。行事曆劇本另外傳入自己的權重。
 - c 是可信度係數；novelty 是新穎度。
 
 surprise = 0（完全符合預期）的事件沒有判斷。方向規則表為 0 的路徑只顯示、不計分，
@@ -64,7 +66,10 @@ log = logging.getLogger(__name__)
 # 公式本身（不是參數）改了要手動加一，讓 model_version 改變
 FORMULA_VERSION = 1
 CREDIBILITY_COEF = {"A": 1.0, "B": 0.8, "C": 0.4}
-FACTOR_WEIGHT = 0.5  # spec 關係類型表的「因子曝險」預設權重
+# 因子曝險的計分權重。2 年回測中因子路徑對異常報酬沒有判斷力（就算完全知道因子當天的變動，
+# ρ × 變動的方向命中率也只有 48% 到 52%），又佔了九成以上的樣本、讓淨方向七成以上看空，
+# 所以 v0.25 起不計分；要重新評估時改回 0.5 再跑回測。
+FACTOR_WEIGHT = 0.0
 HORIZON = 1  # 第一版的判斷以 1 日異常報酬為準；3、5 日由回測另外統計
 DEFAULT_CONFIDENCE = "low"  # 回測算出命中率之前
 SCORE_DIGITS = 4
@@ -167,10 +172,15 @@ def _factor_paths(
 
 
 def compute_impacts(
-    session: Session, event: EventInput, *, graph: str = "as_of"
+    session: Session,
+    event: EventInput,
+    *,
+    graph: str = "as_of",
+    factor_weight: float = FACTOR_WEIGHT,
 ) -> list[AssetImpact]:
     """事件影響的標的，依 |score| 由大到小。graph 是圖譜的版本（見 graph_paths 的 mode）：
-    上線判斷用 as_of，回測用 current 與對照組 evidence。"""
+    上線判斷用 as_of，回測用 current 與對照組 evidence。factor_weight 是因子路徑的權重，
+    判斷用預設值（0，不計分）；行事曆劇本傳入自己的權重。"""
     if event.surprise == 0:
         return []
     base = event.novelty * CREDIBILITY_COEF[event.credibility]
@@ -201,7 +211,7 @@ def compute_impacts(
     for asset_id, factor_id, d, rho, exposure_id, explain in _factor_paths(
         session, event.factors, event.as_of
     ):
-        value = magnitude * d * rho * FACTOR_WEIGHT * base
+        value = magnitude * d * rho * factor_weight * base
         by_asset[asset_id].append(
             PathContribution("factor", factor_id, value, explain, exposure_id=exposure_id)
         )
