@@ -19,6 +19,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
             <Link href="/">事件流</Link>
             <Link href="/calendar">行事曆</Link>
             <Link href="/stocks">個股</Link>
+            <Link href="/foreign">外資</Link>
           </nav>
         </header>
         <main>{children}</main>

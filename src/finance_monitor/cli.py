@@ -290,6 +290,72 @@ def index_weights() -> None:
     typer.echo(f"{day}：新增 {written} 筆")
 
 
+@app.command("foreign-flows")
+def foreign_flows(
+    start: Annotated[
+        str | None,
+        typer.Option(help="起始日 YYYY-MM-DD；預設是還沒抓過時 6 個月前，抓過時最後一天往回 10 天"),
+    ] = None,
+    end: Annotated[str | None, typer.Option(help="結束日 YYYY-MM-DD（預設今天）")] = None,
+    force: Annotated[bool, typer.Option("--force", help="已經抓過的日子也重抓")] = False,
+) -> None:
+    """全市場的日行情、三大法人買賣超與外資持股（證交所與櫃買中心；6 個月約 20 分鐘，
+    中斷後重跑會接著抓；排程每個交易日台北 22:30 補最近 10 天）。"""
+    from datetime import date
+
+    from finance_monitor.db import get_engine
+    from finance_monitor.ingest.chips import default_start, update_chips
+
+    engine = get_engine()
+    first = date.fromisoformat(start) if start else default_start(engine)
+    last = date.fromisoformat(end) if end else None
+    typer.echo(f"從 {first} 開始")
+    summary = update_chips(
+        engine,
+        first,
+        last,
+        force=force,
+        progress=lambda d, w: typer.echo(f"{d}: " + "、".join(f"{k} {n}" for k, n in w.items())),
+    )
+    typer.echo(f"交易日 {summary.days} 天、休市 {summary.holidays} 天；寫入 {summary.rows}")
+    if summary.pending:
+        typer.echo(
+            "還沒公布（下次再抓）：" + "、".join(f"{k} {d}" for k, d in summary.pending), err=True
+        )
+
+
+@app.command("foreign-eval")
+def foreign_eval() -> None:
+    """外資布局訊號的歷史驗證：報告寫到 eval/foreign/。"""
+    from finance_monitor.db import get_engine
+    from finance_monitor.foreign_eval import run
+
+    typer.echo(f"報告：{run(get_engine())}")
+
+
+@app.command("foreign-alerts")
+def foreign_alerts(
+    dry_run: Annotated[
+        bool, typer.Option("--dry-run", help="只顯示信件內容，不寄、不記錄")
+    ] = False,
+) -> None:
+    """觀察清單裡的個股被列為外資布局候選時寄信（排程每個交易日抓完資料後跑）。"""
+    from finance_monitor.config import get_settings
+    from finance_monitor.db import get_engine
+    from finance_monitor.flow_alerts import run_flow_alerts
+
+    summary = run_flow_alerts(get_engine(), get_settings(), dry_run=dry_run)
+    if summary.skipped:
+        typer.echo(f"沒有寄出：{summary.skipped}", err=True)
+    if summary.preview:
+        subject, body = summary.preview
+        typer.echo(f"{subject}\n\n{body}")
+    typer.echo(
+        f"觀察 {len(summary.codes)} 檔；資料日期 {summary.day or '—'}；"
+        f"待通知 {summary.pending} 檔，寄出 {summary.sent} 檔"
+    )
+
+
 @app.command()
 def exposures() -> None:
     """估計因子敏感度與「照抄隔夜」基準係數（每月一版，補齊所有還沒估過的月份；

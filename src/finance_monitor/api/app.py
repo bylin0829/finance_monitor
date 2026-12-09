@@ -13,7 +13,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import Engine
 from sqlalchemy.orm import Session
 
-from finance_monitor.api import queries, schemas
+from finance_monitor.api import foreign, queries, schemas
 from finance_monitor.api.market import MarketCache
 from finance_monitor.db.models import EVENT_TYPES
 from finance_monitor.db.session import write_session
@@ -40,6 +40,7 @@ def create_app(engine: Engine | None = None) -> FastAPI:
     app = FastAPI(title="finance-monitor", version="1")
     app.state.engine = engine
     app.state.market = MarketCache()
+    app.state.flows = foreign.FlowCache()
     app.add_middleware(
         CORSMiddleware,
         allow_origins=FRONTEND_ORIGINS,
@@ -54,8 +55,12 @@ def create_app(engine: Engine | None = None) -> FastAPI:
     def market(request: Request) -> MarketCache:
         return request.app.state.market
 
+    def flows(request: Request) -> foreign.FlowCache:
+        return request.app.state.flows
+
     SessionDep = Annotated[Session, Depends(session)]
     MarketDep = Annotated[MarketCache, Depends(market)]
+    FlowDep = Annotated[foreign.FlowCache, Depends(flows)]
 
     @app.get("/api/status", response_model=schemas.Status)
     def get_status(s: SessionDep) -> schemas.Status:
@@ -112,6 +117,32 @@ def create_app(engine: Engine | None = None) -> FastAPI:
         s: SessionDep, days: Annotated[int, Query(ge=1, le=60)] = 7
     ) -> list[schemas.CalendarItem]:
         return queries.calendar(s, days=days)
+
+    @app.get("/api/foreign/rank", response_model=schemas.ForeignRank)
+    def get_foreign_rank(
+        s: SessionDep,
+        f: FlowDep,
+        days: Annotated[int, Query(ge=1, le=60)] = 5,
+        side: Annotated[str, Query(pattern="^(buy|sell)$")] = "buy",
+        market: Annotated[str | None, Query(pattern="^(TWSE|TPEx)$")] = None,
+        limit: Annotated[int, Query(ge=1, le=200)] = 50,
+    ) -> schemas.ForeignRank:
+        return foreign.rank(s, f, days=days, side=side, market=market, limit=limit)
+
+    @app.get("/api/foreign/accumulation", response_model=schemas.ForeignAccumulation)
+    def get_foreign_accumulation(
+        s: SessionDep,
+        f: FlowDep,
+        market: Annotated[str | None, Query(pattern="^(TWSE|TPEx)$")] = None,
+    ) -> schemas.ForeignAccumulation:
+        return foreign.accumulation(s, f, market=market)
+
+    @app.get("/api/foreign/stocks/{code}", response_model=schemas.ForeignStock)
+    def get_foreign_stock(code: str, s: SessionDep, f: FlowDep) -> schemas.ForeignStock:
+        page = foreign.stock(s, f, code)
+        if page is None:
+            raise HTTPException(404, "沒有這檔個股的外資資料")
+        return page
 
     @app.post("/api/impacts/{impact_id}/reviews", response_model=schemas.ReviewOut, status_code=201)
     def post_review(

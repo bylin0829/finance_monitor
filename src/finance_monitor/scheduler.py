@@ -66,6 +66,15 @@ def _scenarios_daily() -> None:
     daily_update()
 
 
+def _foreign_flows_daily() -> None:
+    """外資籌碼：補最近 10 天的資料，接著寄觀察清單的布局候選警示（沒設定 .env 時不寄）。"""
+    from finance_monitor.flow_alerts import poll
+    from finance_monitor.ingest.chips import daily_update
+
+    daily_update()
+    poll()
+
+
 def _alerts_poll() -> None:
     from finance_monitor.alerts import poll
 
@@ -176,6 +185,12 @@ JOBS: list[JobSpec] = [
         "overnight_snapshot",
         _overnight_snapshot,
         CronTrigger(day_of_week="mon-fri", hour=0, minute=45, timezone=UTC),
+    ),
+    # 外資籌碼：櫃買中心的外資持股 18:00 與 22:00 更新，排在之後；台北 22:30 = UTC 14:30
+    JobSpec(
+        "foreign_flows_daily",
+        _foreign_flows_daily,
+        CronTrigger(day_of_week="mon-fri", hour=14, minute=30, timezone=UTC),
     ),
     # 延遲目標：IR／官方 RSS < 10 分鐘、GDELT < 30 分鐘（GDELT 每 15 分鐘出一檔）
     JobSpec("rss_poll", _rss_poll, IntervalTrigger(minutes=5, timezone=UTC)),

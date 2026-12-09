@@ -273,3 +273,37 @@ svg.chart {
   height: auto;
   display: block;
 }
+
+ul.conditions {
+  list-style: none;
+  padding: 0;
+  margin: 8px 0 0;
+  display: grid;
+  gap: 4px;
+  font-size: 14px;
+}
+ul.conditions li {
+  display: grid;
+  grid-template-columns: 1.4em 9em 1fr;
+  gap: 6px;
+}
+ul.conditions li.met .mark {
+  color: var(--accent);
+}
+ul.conditions li.unmet .mark,
+ul.conditions li.unmet .label {
+  color: var(--muted);
+}
+ul.conditions .tag {
+  margin-left: 4px;
+}
+
+.tabs {
+  display: flex;
+  gap: 16px;
+  margin-bottom: 12px;
+}
+.tabs a[aria-current="page"] {
+  font-weight: 700;
+  color: var(--text);
+}

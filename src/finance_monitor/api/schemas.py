@@ -212,3 +212,75 @@ class Status(BaseModel):
     latest_price_date: date | None
     latest_article_at: datetime | None
     events_24h: int
+
+
+# ---------- 外資籌碼（spec「外資籌碼觀察」v0.26） ----------
+# 股數一律是「股」，前端換成張；比率與報酬是小數（0.05 = 5%）。
+
+
+class ForeignRankRow(BaseModel):
+    code: str
+    name: str
+    market: str
+    asset_id: str | None  # 在股票池裡的個股才有個股頁
+    net: float  # 外資買賣超股數（不含外資自營商）
+    net_value: float  # 逐日買賣超股數 × 收盤價（元）
+    trust_net: float  # 投信買賣超股數
+    net_pct: float | None  # 占同期成交量
+    ratio: float | None  # 外資持股比率
+    ratio_change: float | None
+    ret: float | None  # 同期報酬
+    close: float | None
+
+
+class ForeignRank(BaseModel):
+    day: date | None  # 最近一個有買賣超資料的交易日
+    days: int
+    side: Literal["buy", "sell"]
+    market: str | None
+    rows: list[ForeignRankRow]
+
+
+class ConditionOut(BaseModel):
+    key: str
+    label: str
+    met: bool
+    required: bool
+    detail: str
+
+
+class SignalOut(BaseModel):
+    code: str
+    name: str
+    market: str
+    asset_id: str | None
+    candidate: bool
+    met: int
+    eligible: bool  # 成交太少或資料不齊的個股不列為候選
+    net_sum: float
+    net_pct: float | None
+    conditions: list[ConditionOut]
+
+
+class ForeignAccumulation(BaseModel):
+    day: date | None
+    rules: dict[str, float]
+    candidates: list[SignalOut]
+
+
+class FlowPoint(BaseModel):
+    date: date
+    close: float | None
+    foreign_net: float | None
+    trust_net: float | None
+    foreign_ratio: float | None
+
+
+class ForeignStock(BaseModel):
+    code: str
+    name: str
+    market: str
+    asset_id: str | None
+    day: date | None
+    series: list[FlowPoint]
+    signal: SignalOut | None

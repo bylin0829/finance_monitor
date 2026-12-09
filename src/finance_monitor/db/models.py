@@ -52,6 +52,7 @@ SCENARIOS = ("above", "below")
 VERDICTS = ("agree", "disagree")
 INGEST_MODES = ("live", "backfill")
 ADJUSTMENT_KINDS = ("ex_rights", "capital_reduction", "par_value_change")
+TW_MARKETS = ("TWSE", "TPEx")
 # ok：抽出事件；irrelevant：與台股無關；
 # duplicate：和 72 小時內已處理的新聞是同一則報導，沿用它的結果；
 # invalid：重跑一次仍不合格式，送人工；refused：模型拒答
@@ -410,6 +411,97 @@ class OvernightSnapshot(Base):
     last_price: Mapped[float] = mapped_column(Double)
     last_trade_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
     ref_close: Mapped[float | None] = mapped_column(Double)
+
+
+# ---------- 外資籌碼（spec「外資籌碼觀察」v0.26） ----------
+#
+# 涵蓋全市場上市櫃普通股（約 1,900 檔），以股票代號為鍵、不放進 assets：這些資料只用來觀察，
+# 不是預測標的，也不進入新聞判斷與回測；股票池以外的個股放進 assets 會讓 tw-prices、係數估計
+# 等以 assets 為準的流程跟著變大。股數一律是「股」，畫面再換成張（1,000 股）。
+
+
+class TwStock(Base):
+    """全市場的上市櫃普通股：代號 4 碼、不是 0 開頭（排除 ETF、權證、特別股等）。名稱取最新的。"""
+
+    __tablename__ = "tw_stocks"
+    __table_args__ = (_in("market", TW_MARKETS, "market"),)
+
+    code: Mapped[str] = mapped_column(Text, primary_key=True)
+    name: Mapped[str] = mapped_column(Text)
+    market: Mapped[str] = mapped_column(Text)
+
+
+class MarketQuote(Base):
+    """全市場日行情。ref_price 是當天的參考價（收盤價減交易所公布的漲跌，已扣除除權息），
+    日報酬 = close / ref_price − 1，不必另外還原。櫃買中心在除權息當天的漲跌寫「除息」，
+    這時 ref_price 是空值，改用前一個交易日公布的 next_ref（次日參考價）。"""
+
+    __tablename__ = "market_quotes"
+
+    date: Mapped[dt.date] = mapped_column(Date, primary_key=True)
+    code: Mapped[str] = mapped_column(ForeignKey("tw_stocks.code"), primary_key=True, index=True)
+    open: Mapped[float | None] = mapped_column(Double)
+    high: Mapped[float | None] = mapped_column(Double)
+    low: Mapped[float | None] = mapped_column(Double)
+    close: Mapped[float] = mapped_column(Double)
+    ref_price: Mapped[float | None] = mapped_column(Double)  # 不比價（例：恢復交易首日）是空值
+    next_ref: Mapped[float | None] = mapped_column(Double)  # 次日參考價，只有櫃買中心有
+    volume: Mapped[float] = mapped_column(Double)  # 成交股數
+    value: Mapped[float] = mapped_column(Double)  # 成交金額（元）
+
+
+class InstitutionalFlow(Base):
+    """三大法人買賣超（股數）。「外資」指外資及陸資，不含外資自營商
+    （另外存在 foreign_dealer_net）。"""
+
+    __tablename__ = "inst_flows"
+
+    date: Mapped[dt.date] = mapped_column(Date, primary_key=True)
+    code: Mapped[str] = mapped_column(ForeignKey("tw_stocks.code"), primary_key=True, index=True)
+    foreign_buy: Mapped[int] = mapped_column(Integer)
+    foreign_sell: Mapped[int] = mapped_column(Integer)
+    foreign_net: Mapped[int] = mapped_column(Integer)
+    foreign_dealer_net: Mapped[int] = mapped_column(Integer)
+    trust_net: Mapped[int] = mapped_column(Integer)  # 投信
+    dealer_net: Mapped[int] = mapped_column(Integer)  # 自營商（自行買賣＋避險）
+    total_net: Mapped[int] = mapped_column(Integer)  # 三大法人合計
+
+
+class ForeignHolding(Base):
+    """外資及陸資持股（比率是 0–1）。"""
+
+    __tablename__ = "foreign_holdings"
+
+    date: Mapped[dt.date] = mapped_column(Date, primary_key=True)
+    code: Mapped[str] = mapped_column(ForeignKey("tw_stocks.code"), primary_key=True, index=True)
+    shares_issued: Mapped[int] = mapped_column(Integer)
+    foreign_shares: Mapped[int] = mapped_column(Integer)
+    foreign_ratio: Mapped[float] = mapped_column(Double)
+    limit_ratio: Mapped[float | None] = mapped_column(Double)  # 法令投資上限
+
+
+class ChipFetch(Base):
+    """外資籌碼的抓取進度：某個來源、某一天已經抓過（rows = 0 是休市）。中斷後重跑會跳過。"""
+
+    __tablename__ = "chip_fetches"
+
+    source: Mapped[str] = mapped_column(Text, primary_key=True)  # 例：twse_flows、tpex_holdings
+    date: Mapped[dt.date] = mapped_column(Date, primary_key=True)
+    rows: Mapped[int] = mapped_column(Integer)
+    fetched_at: Mapped[datetime] = _created_at()
+
+
+class FlowAlert(Base):
+    """已寄出的布局候選警示：同一檔個股 20 個交易日內只通知一次。"""
+
+    __tablename__ = "flow_alerts"
+    __table_args__ = (UniqueConstraint("code", "date", name="uq_flow_alerts_code_date"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    code: Mapped[str] = mapped_column(ForeignKey("tw_stocks.code"))
+    date: Mapped[dt.date] = mapped_column(Date)  # 訊號的資料日期
+    recipient: Mapped[str] = mapped_column(Text)
+    sent_at: Mapped[datetime] = _created_at()
 
 
 # ---------- 判斷與覆核 ----------
