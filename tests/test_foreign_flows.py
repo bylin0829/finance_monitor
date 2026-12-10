@@ -20,7 +20,7 @@ from finance_monitor.api.app import create_app
 from finance_monitor.config import Settings
 from finance_monitor.db.models import FlowAlert
 from finance_monitor.flow_alerts import DISCLAIMER, run_flow_alerts, watchlist_codes
-from finance_monitor.foreign_eval import evaluate, forward_returns, render
+from finance_monitor.foreign_eval import evaluate, forward_returns, render, spread_of
 from finance_monitor.foreign_flows import (
     Rules,
     candidates,
@@ -156,6 +156,23 @@ def test_evaluate_runs_and_compares_groups(seeded: Engine):
     assert result.stats[("top_buy", 5, "all")].samples > 0
     report = render(result)
     assert "布局候選" in report and "隨機基準" in report
+    assert "組間差" in report
+
+
+def test_spread_is_daily_difference_of_group_means():
+    days = [date(2026, 1, d) for d in (5, 6, 7, 8)]
+    excess = pd.DataFrame(
+        {"A": [0.03, 0.01, 0.02, np.nan], "B": [0.01, 0.00, 0.03, 0.01], "C": [-0.01] * 4},
+        index=days,
+    )
+    a = pd.DataFrame({"A": True, "B": True, "C": False}, index=days)
+    b = pd.DataFrame({"A": False, "B": False, "C": True}, index=days)
+    sp = spread_of(a, b, excess, days, horizon=1)
+    # 每天 A、B 的平均 − C：0.03、0.015、0.035、0.02
+    assert sp.days == 4
+    assert sp.mean == pytest.approx(0.025)
+    assert sp.positive == 1.0
+    assert sp.t is not None and sp.t > 0
 
 
 def test_flow_alerts_send_once(seeded: Engine):
