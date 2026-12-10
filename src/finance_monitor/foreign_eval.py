@@ -12,11 +12,14 @@
 
 比較的組別：布局候選、20 日外資買超金額前 30 名（高調買進）、前 30 名賣超、持續買超但股價已經
 漲上去（布局候選的反面）。
+
+組間差（v0.27）：同一天兩組平均超額報酬相減，再對天數做 t 檢定。買超、賣超前 30 名都偏大型股，
+和等權的同市場平均比會混入大小型股的差異；兩組相減可以扣掉大部分，比較看得出外資方向本身的資訊。
 """
 
 import csv
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date, datetime
 from pathlib import Path
 
@@ -47,6 +50,8 @@ GROUPS = {
     "top_sell": f"20 日賣超金額前 {TOP_N} 名",
     "rallied": "持續買超但股價已漲",
 }
+# 組間差：（前一組 − 後一組）的逐日平均超額報酬
+SPREADS = (("top_buy", "top_sell"), ("candidate", "rallied"))
 
 
 def forward_returns(panel: Panel, horizon: int) -> pd.DataFrame:
@@ -96,6 +101,35 @@ def _t(values: pd.Series) -> float | None:
     return float(values.mean() / (values.std(ddof=1) / math.sqrt(len(values))))
 
 
+def _masked(mask: pd.DataFrame, excess: pd.DataFrame, days: list) -> pd.DataFrame:
+    m = mask.loc[days].fillna(False).astype(bool) & excess.loc[days].notna()
+    return excess.loc[days].where(m)
+
+
+@dataclass
+class Spread:
+    days: int
+    mean: float | None  # 逐日差的平均
+    t: float | None
+    t_nonoverlap: float | None
+    positive: float | None  # 差為正的天數比例
+
+
+def spread_of(
+    a: pd.DataFrame, b: pd.DataFrame, excess: pd.DataFrame, days: list, horizon: int
+) -> Spread:
+    diff = (_masked(a, excess, days).mean(axis=1) - _masked(b, excess, days).mean(axis=1)).dropna()
+    if diff.empty:
+        return Spread(0, None, None, None, None)
+    return Spread(
+        days=len(diff),
+        mean=float(diff.mean()),
+        t=_t(diff),
+        t_nonoverlap=_t(diff.iloc[::horizon]),
+        positive=float((diff > 0).mean()),
+    )
+
+
 def summarize(
     mask: pd.DataFrame, excess: pd.DataFrame, beat: pd.DataFrame, days: list, horizon: int
 ) -> Stats:
@@ -126,6 +160,7 @@ class EvalResult:
     stats: dict[tuple[str, int, str], Stats]  # (組別, 持有天數, 全期／校正期／驗證期)
     samples: list[tuple[date, str, str, int, float]]
     rules: Rules
+    spreads: dict[tuple[tuple[str, str], int, str], Spread] = field(default_factory=dict)
 
 
 def evaluate(panel: Panel, rules: Rules = RULES) -> EvalResult:
@@ -133,6 +168,7 @@ def evaluate(panel: Panel, rules: Rules = RULES) -> EvalResult:
     masks = group_masks(panel, features)
     signal_days = [d for d in panel.dates if features.eligible.loc[d].any()]
     stats: dict[tuple[str, int, str], Stats] = {}
+    spreads: dict[tuple[tuple[str, str], int, str], Spread] = {}
     samples: list[tuple[date, str, str, int, float]] = []
     split = date.min
     for h in HORIZONS:
@@ -158,6 +194,9 @@ def evaluate(panel: Panel, rules: Rules = RULES) -> EvalResult:
             m = mask.loc[days].fillna(False).astype(bool) & excess.loc[days].notna()
             stacked = excess.loc[days].where(m).stack().dropna()
             samples += [(d, c, group, h, float(v)) for (d, c), v in stacked.items()]
+        for a, b in SPREADS:
+            for name, ds in periods.items():
+                spreads[((a, b), h, name)] = spread_of(masks[a], masks[b], excess, ds, h)
     return EvalResult(
         period=(panel.dates[0], panel.dates[-1]) if panel.dates else (date.min, date.min),
         split=split,
@@ -165,6 +204,7 @@ def evaluate(panel: Panel, rules: Rules = RULES) -> EvalResult:
         stats=stats,
         samples=samples,
         rules=rules,
+        spreads=spreads,
     )
 
 
@@ -223,13 +263,35 @@ def render(result: EvalResult, now: datetime | None = None) -> str:
                 )
         lines.append("")
     lines += [
+        "## 組間差",
+        "",
+        "同一天兩組平均超額報酬相減，再對天數做 t 檢定。",
+        "",
+        "| 持有 | 比較 | 期間 | 天數 | 平均差 | t | 不重疊 t | 差為正的天數 |",
+        "| --- | --- | --- | --- | --- | --- | --- | --- |",
+    ]
+    for h in HORIZONS:
+        for a, b in SPREADS:
+            for period, pname in names.items():
+                sp = result.spreads.get(((a, b), h, period))
+                if sp is None or not sp.days:
+                    continue
+                lines.append(
+                    f"| {h} 日 | {GROUPS[a]} − {GROUPS[b]} | {pname} | {sp.days} | "
+                    f"{_pct(sp.mean, 2)} | {_num(sp.t)} | {_num(sp.t_nonoverlap)} | "
+                    f"{_rate(sp.positive)} |"
+                )
+    lines += [
+        "",
         "## 怎麼讀",
         "",
         "- 布局候選的平均超額報酬要是正的、勝率要高於隨機基準，而且校正期與驗證期一致，"
         "才算這個訊號有用。|t| 大約要到 2 以上才不像運氣；"
-        "資料只有 6 個月時樣本天數少，結論要保守。",
+        "樣本天數少時（例如只有 6 個月資料）結論要保守。",
         "- 和「買超前 30 名」比較，看「低調的持續買超」是否比「高調的大買」更有後續；"
         "和「持續買超但股價已漲」比較，看「股價還沒反映」這個條件是否有用。",
+        "- 買超、賣超前 30 名都偏大型股，兩組都高於同市場的等權平均時，多半是大型股表現較好，"
+        "不是外資方向的資訊；看兩組的差。",
         "",
     ]
     return "\n".join(lines)
