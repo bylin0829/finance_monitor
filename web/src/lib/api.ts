@@ -5,6 +5,9 @@ import type {
   CalendarItem,
   EventDetail,
   EventPage,
+  ForeignAccumulation,
+  ForeignRank,
+  ForeignStock,
   Overnight,
   StockPage,
   Status,
@@ -43,5 +46,10 @@ export const api = {
   assets: (q?: string) =>
     get<Asset[]>("/api/assets", q ? new URLSearchParams({ q }) : undefined),
   stock: (id: string) => get<StockPage>(`/api/assets/${encodeURIComponent(id)}`),
+  foreignRank: (params: URLSearchParams) => get<ForeignRank>("/api/foreign/rank", params),
+  foreignAccumulation: (params: URLSearchParams) =>
+    get<ForeignAccumulation>("/api/foreign/accumulation", params),
+  foreignStock: (code: string) =>
+    get<ForeignStock>(`/api/foreign/stocks/${encodeURIComponent(code)}`),
   calendar: (days = 7) => get<CalendarItem[]>("/api/calendar", new URLSearchParams({ days: String(days) })),
 };

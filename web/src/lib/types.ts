@@ -170,3 +170,73 @@ export type Status = {
   latest_article_at: string | null;
   events_24h: number;
 };
+
+// ---------- 外資籌碼（spec「外資籌碼觀察」v0.26）：股數是「股」，比率與報酬是小數 ----------
+
+export type ForeignRankRow = {
+  code: string;
+  name: string;
+  market: string;
+  asset_id: string | null;
+  net: number;
+  net_value: number;
+  trust_net: number;
+  net_pct: number | null;
+  ratio: number | null;
+  ratio_change: number | null;
+  ret: number | null;
+  close: number | null;
+};
+
+export type ForeignRank = {
+  day: string | null;
+  days: number;
+  side: "buy" | "sell";
+  market: string | null;
+  rows: ForeignRankRow[];
+};
+
+export type Condition = {
+  key: string;
+  label: string;
+  met: boolean;
+  required: boolean;
+  detail: string;
+};
+
+export type Signal = {
+  code: string;
+  name: string;
+  market: string;
+  asset_id: string | null;
+  candidate: boolean;
+  met: number;
+  eligible: boolean;
+  net_sum: number;
+  net_pct: number | null;
+  conditions: Condition[];
+};
+
+export type ForeignAccumulation = {
+  day: string | null;
+  rules: Record<string, number>;
+  candidates: Signal[];
+};
+
+export type FlowPoint = {
+  date: string;
+  close: number | null;
+  foreign_net: number | null;
+  trust_net: number | null;
+  foreign_ratio: number | null;
+};
+
+export type ForeignStock = {
+  code: string;
+  name: string;
+  market: string;
+  asset_id: string | null;
+  day: string | null;
+  series: FlowPoint[];
+  signal: Signal | null;
+};

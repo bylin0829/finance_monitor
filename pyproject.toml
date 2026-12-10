@@ -12,6 +12,7 @@ dependencies = [
     "feedparser>=6.0.14",
     "httpx>=0.29.0",
     "numpy>=2.5.5",
+    "pandas>=3.1.2",
     "pydantic-settings>=2.16.3",
     "sqlalchemy>=2.0",
     "typer>=0.29.3",

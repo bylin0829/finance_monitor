@@ -102,3 +102,26 @@ export function verdictOf(direction: number, actual: number | null | undefined):
   if (actual === null || actual === undefined) return "pending";
   return direction * actual > 0 ? "hit" : "miss";
 }
+
+/** 股數 → 張（1 張 = 1,000 股），帶正負號 */
+export function lots(shares: number | null | undefined): string {
+  if (shares === null || shares === undefined) return "—";
+  const n = Math.round(shares / 1000);
+  return `${n > 0 ? "+" : ""}${n.toLocaleString("zh-TW")}`;
+}
+
+/** 元 → 億元，帶正負號 */
+export function yi(value: number | null | undefined): string {
+  if (value === null || value === undefined) return "—";
+  const n = value / 1e8;
+  return `${n > 0 ? "+" : ""}${n.toFixed(Math.abs(n) >= 10 ? 0 : 1)}`;
+}
+
+/** 比率的變化 → 個百分點 */
+export function points(value: number | null | undefined): string {
+  if (value === null || value === undefined) return "—";
+  const n = value * 100;
+  return `${n > 0 ? "+" : ""}${n.toFixed(2)}`;
+}
+
+export const MARKETS: Record<string, string> = { TWSE: "上市", TPEx: "上櫃" };

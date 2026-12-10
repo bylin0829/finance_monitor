@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## 專案現況
 
-設計規格在 [docs/spec.md](docs/spec.md)，是唯一的依據：實作前先讀相關章節，實作與規格不一致時，先問使用者要改哪一邊。里程碑 1（資料基礎）與里程碑 2（知識圖譜與因子 v0）已完成；里程碑 3（事件抽取）的準確率已達標，測試集標註還待使用者確認。影響映射（系統架構第 3 階段，spec v0.16）已完成；里程碑 4（歷史回測，spec v0.17）的程式已完成，等回補 GDELT 新聞、抽取後跑回測。里程碑 5（網站 v1，spec v0.18–v0.19）：後端 API、前端四個頁面、隔夜快照與已反映程度、行事曆劇本、Email 警示已完成；警示要等回測分級寫入信心度「高」才會寄出。
+設計規格在 [docs/spec.md](docs/spec.md)，是唯一的依據：實作前先讀相關章節，實作與規格不一致時，先問使用者要改哪一邊。里程碑 1（資料基礎）與里程碑 2（知識圖譜與因子 v0）已完成；里程碑 3（事件抽取）的準確率已達標，測試集標註還待使用者確認。影響映射（系統架構第 3 階段，spec v0.16）已完成；里程碑 4（歷史回測，spec v0.17）的程式已完成，等回補 GDELT 新聞、抽取後跑回測。里程碑 5（網站 v1，spec v0.18–v0.19）：後端 API、前端四個頁面、隔夜快照與已反映程度、行事曆劇本、Email 警示已完成；警示要等回測分級寫入信心度「高」才會寄出。外資籌碼觀察（spec v0.26）：全市場的外資買賣超排行、布局候選、歷史驗證與 Email 警示，和新聞判斷分開；歷史先回補 6 個月，之後可能延長到 2 年。
 
 只在 Windows 本機執行，不用 Docker。技術選型：Python 3.12（uv 管理）+ APScheduler 做擷取與排程；SQLite（WAL 模式，檔案在 `data/`，不需要安裝資料庫服務；不要引入需要編譯的擴充）；SQLAlchemy 2 + Alembic；Claude API 做事件抽取；FastAPI 後端；Next.js 前端（`web/`，Node.js 22）。第一次安裝見 [docs/setup-windows.md](docs/setup-windows.md)。
 
@@ -28,6 +28,9 @@ uv run finance-monitor overnight                      # 立刻抓一次隔夜快
 uv run finance-monitor scenarios                      # 重算未來 8 天排定事件的劇本（排程每天台北 07:40）
 uv run finance-monitor alerts --test                  # 寄測試信確認 SMTP（--dry-run 只顯示待寄的警示；排程每 5 分鐘寄）
 uv run finance-monitor index-weights                  # 期交所加權指數權重（只有最新一天，排程每天累積）
+uv run finance-monitor foreign-flows                  # 全市場行情、三大法人買賣超與外資持股（第一次回補 6 個月約 20 分鐘；--start 指定起始日）
+uv run finance-monitor foreign-eval                   # 外資布局訊號的歷史驗證，報告寫到 eval/foreign/
+uv run finance-monitor foreign-alerts --dry-run       # 觀察清單裡的布局候選警示（排程每個交易日 22:30 抓完資料後寄）
 uv run finance-monitor exposures                      # 估計因子敏感度與照抄隔夜基準係數（每月一版，補齊還沒估過的月份；約 10 秒）
 uv run finance-monitor extract-eval --model claude-haiku-5-5   # 用 100 則標註新聞評估事件抽取（--title-only 只給標題；需要 ANTHROPIC_API_KEY）
 uv run finance-monitor events                         # 72 小時內還沒處理的新聞 → 聚類與抽取成事件（模型用 EXTRACT_MODEL 或 --model），新事件接著算 impacts
@@ -92,6 +95,11 @@ uv run alembic revision --autogenerate -m "說明"        # 改 models.py 後產
 - `src/finance_monitor/alerts.py`：Email 警示。觀察清單與 SMTP 在 .env（ALERT_WATCHLIST、ALERT_EMAIL_TO、SMTP_*），沒設定時不寄。條件：信心度 high、新穎度 ≥ 0.8、24 小時內的即時事件；`alerts` 表記錄已寄的（事件 × 標的只寄一次），寄失敗下一輪重寄。測試用假的 sender。
 - `src/finance_monitor/api/`：網站後端（spec「網站 v1 的實作」v0.18）。`app.py` 的 `create_app(engine)` 建立 FastAPI（測試傳入暫存資料庫），`queries.py` 是各頁的查詢，`schemas.py` 是回應格式（前端 `web/src/lib/types.ts` 要跟著改）。事後走勢經過 `market.py` 的 `outcomes`，和回測共用 `backtest.SampleBuilder`；`MarketCache` 依行情與係數的版本快取異常報酬。唯一的寫入是 reviews。
 - `web/`：Next.js（App Router）前端，頁面是伺服器元件、每次向後端取最新資料（`src/lib/api.ts`，後端位址用 `NEXT_PUBLIC_API_BASE`）；只有同意／不同意按鈕是客戶端元件，直接 POST 到後端（後端的 CORS 只允許 localhost:3000）。不用 UI 套件，線圖是手寫的 SVG。介面文字不用「買進」「賣出」「目標價」，頁尾有非投資建議的說明。
+- 外資籌碼觀察（spec「外資籌碼觀察」v0.26），和新聞判斷分開、不寫入 impacts：
+  - `ingest/chip_sources.py`、`ingest/chips.py`：全市場普通股（代號 4 碼、不是 0 開頭）的日行情、三大法人買賣超、外資持股，以代號為鍵存在 tw_stocks 等表、不放進 assets。進度在 chip_fetches（rows = 0 是休市）。櫃買中心三大法人表的欄位名稱重複，只能依位置取，先核對欄位與加總。日報酬用參考價（ref_price；櫃買中心除權息日用前一天的 next_ref）。
+  - `foreign_flows.py`：排行與布局候選。條件與門檻在 `Rules`（事先訂的，要調整先跑 foreign-eval、只依校正期挑選）；畫面、警示、歷史驗證都經過 `compute_features`。用 pandas 寬表（日期 × 代號）。
+  - `foreign_eval.py`：t+1 開盤進場、持有 5／20 日，減同市場等權平均；勝率和隨機基準比，另列不重疊 t 值。
+  - `flow_alerts.py`：和新聞警示共用觀察清單與 SMTP；同一檔 20 個交易日只寄一次（flow_alerts 表）。`api/foreign.py` 是外資頁的查詢（`FlowCache` 依 chip_fetches 快取），前端在 `web/src/app/foreign/`。
 - `src/finance_monitor/ingest/tw_sources.py`：證交所與櫃買中心的介面與解析。欄位一律依名稱取值（兩個交易所都改過欄位）。證交所限速每 3 秒一個請求，不要調快，否則會被暫時封鎖 IP。
 - `src/finance_monitor/ingest/tw_prices.py`：行情寫入、斷點續抓與 adj_close。adj_close 由 `price_adjustments`（交易所公告的參考價）往回調整算出，只能用來算報酬；還原後單日漲跌超過 11% 會警告，通常是漏了價格調整。
 - 測試：`tests/conftest.py` 的 `migrated_engine` 在 pytest 暫存目錄建新的 SQLite 檔並升級到最新 migration，不會碰到正式資料庫；`fresh_engine` 每個測試各給一個全新的資料庫。擷取的測試用假的來源，不連網。

@@ -28,6 +28,13 @@ SPEC_TABLES = {
     "impacts",
     "impact_paths",
     "reviews",
+    # 外資籌碼（v0.26）：全市場個股以代號為鍵，不放進 assets
+    "tw_stocks",
+    "market_quotes",
+    "inst_flows",
+    "foreign_holdings",
+    "chip_fetches",
+    "flow_alerts",
 }
 
 

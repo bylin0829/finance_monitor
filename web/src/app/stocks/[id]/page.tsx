@@ -2,8 +2,9 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { api, ApiError } from "@/lib/api";
 import { CONFIDENCE, EVENT_TYPES, arrow, rate, signed, taipeiTime, tone } from "@/lib/format";
-import type { StockPage } from "@/lib/types";
+import type { ForeignStock, StockPage } from "@/lib/types";
 import ErrorBox from "@/components/ErrorBox";
+import ForeignFlows from "@/components/ForeignFlows";
 import PriceChart from "@/components/PriceChart";
 
 /** 個股頁（spec「畫面規劃」3）：線圖與事件點、圖譜關係、因子敏感度、歷史命中率與基準。 */
@@ -17,6 +18,11 @@ export default async function Stock({ params }: { params: Promise<{ id: string }
     return <ErrorBox error={error} />;
   }
   const { asset, track_record: track } = page;
+  // 外資走勢：沒有資料（還沒抓、或不是台股）時不顯示這一節
+  let flows: ForeignStock | null = null;
+  if (asset.asset_type === "tw_stock") {
+    flows = await api.foreignStock(asset.code).catch(() => null);
+  }
 
   return (
     <>
@@ -106,6 +112,15 @@ export default async function Stock({ params }: { params: Promise<{ id: string }
           <p className="muted">知識圖譜裡沒有指向這檔個股的邊。</p>
         )}
       </div>
+
+      {flows && flows.series.length > 0 && (
+        <>
+          <h2>
+            外資動向 <Link href={`/foreign/${asset.code}`} className="muted">（外資個股頁）</Link>
+          </h2>
+          <ForeignFlows data={flows} />
+        </>
+      )}
 
       <h2>過去 90 天的事件</h2>
       <div className="card">
